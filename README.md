@@ -8,7 +8,7 @@ Built with simplicity and performance in mind, Glassy IP Scanner makes network d
 
 ## 🖥️ Live Demo — try it in your browser
 
-**[▶ Open the interactive demo](https://exusxt.github.io/Glassy-IP-Scanner/)** — the real application UI running against a simulated home network, no installation required.
+**[▶ Open the interactive demo](https://exusxt.github.io/Glassy-IP-Scanner/demo/)** — the real application UI running against a simulated home network, no installation required. It is also embedded right on the [project homepage](https://exusxt.github.io/Glassy-IP-Scanner/).
 
 Run a discovery scan and watch devices appear in real time, run TCP/UDP port scans, explore the switch-aware network map, compare scan history, rename and tag devices, flip through all 14 themes — everything works exactly like in the desktop app. The demo network is entirely fictional; nothing is ever scanned or sent anywhere.
 
