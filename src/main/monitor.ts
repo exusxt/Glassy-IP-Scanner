@@ -87,6 +87,9 @@ export function getKnownHosts(): HostResult[] {
     via: [],
     deviceType: d.deviceType,
     openPorts: [],
+    udpOpenPorts: [],
+    udpClosedPorts: [],
+    udpFilteredPorts: [],
     firstSeen: d.firstSeen,
     lastSeen: d.lastSeen
   }))

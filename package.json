@@ -1,7 +1,7 @@
 {
   "name": "glassy-ip-scanner",
   "productName": "Glassy IP Scanner",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "A modern, fast, and lightweight network discovery tool with a glassmorphic interface.",
   "homepage": "https://github.com/exusxt/Glassy-IP-Scanner",
   "main": "./out/main/index.js",
@@ -12,6 +12,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "dev:demo": "vite --config vite.demo.config.ts",
+    "build:demo": "vite build --config vite.demo.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win",

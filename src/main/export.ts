@@ -31,6 +31,8 @@ function toCsv(hosts: HostResult[]): string {
     'latencyMs',
     'via',
     'openPorts',
+    'udpOpenPorts',
+    'udpFilteredPorts',
     'gateway',
     'firstSeen',
     'lastSeen'
@@ -48,6 +50,8 @@ function toCsv(hosts: HostResult[]): string {
         escapeCsvCell(h.latencyMs),
         escapeCsvCell((h.via ?? []).join(' ')),
         escapeCsvCell(h.openPorts.join(' ')),
+        escapeCsvCell(h.udpOpenPorts.join(' ')),
+        escapeCsvCell(h.udpFilteredPorts.join(' ')),
         escapeCsvCell(h.isGateway ? 'yes' : 'no'),
         escapeCsvCell(h.firstSeen),
         escapeCsvCell(h.lastSeen)

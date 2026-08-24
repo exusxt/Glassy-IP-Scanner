@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   AppSettings,
+  DataBackupCounts,
   DataBackupResult,
   DataRestoreResult,
   DeviceProfile,
@@ -70,6 +71,9 @@ const api = {
   // Full data backup / restore (all local stores, via file dialog).
   backupAllData: (): Promise<DataBackupResult> => ipcRenderer.invoke('data:backup'),
   restoreAllData: (): Promise<DataRestoreResult> => ipcRenderer.invoke('data:restore'),
+
+  // Wipe every local store and the in-memory scan results; returns what was cleared.
+  clearAllData: (): Promise<DataBackupCounts> => ipcRenderer.invoke('data:clear'),
 
   // Scan-results export (CSV / JSON via save dialog).
   exportScanResults: (hosts: HostResult[], format: ExportFormat): Promise<ExportResult> =>

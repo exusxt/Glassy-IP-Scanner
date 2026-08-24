@@ -42,3 +42,8 @@ export function setSettings(patch: Partial<AppSettings>): AppSettings {
   cache = next
   return next
 }
+
+/** Resets the settings store to its defaults (used by "clear all data"). */
+export function resetSettings(): AppSettings {
+  return setSettings({ ...DEFAULTS })
+}

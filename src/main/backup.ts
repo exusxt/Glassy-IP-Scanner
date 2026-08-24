@@ -29,9 +29,9 @@ import type {
   SwitchTable
 } from '../shared/types'
 import { getDevices, replaceDevices } from './devices'
-import { getHistory, replaceHistory } from './history'
-import { getKnownDevices, getLedgerData, getMonitorEvents, replaceLedger } from './monitor'
-import { getSettings, setSettings } from './settings'
+import { clearHistory, getHistory, replaceHistory } from './history'
+import { getKnownDevices, getLedgerData, getMonitorEvents, replaceLedger, resetLedger } from './monitor'
+import { getSettings, resetSettings, setSettings } from './settings'
 import { getTopology, replaceTopology } from './topology'
 
 const BACKUP_APP = 'Glassy IP Scanner'
@@ -325,4 +325,25 @@ export async function restoreAllData(win: BrowserWindow | null): Promise<DataRes
     monitorEvents: getMonitorEvents(),
     counts: backupCounts(devices, { bindings, switchTables }, ledger, history)
   }
+}
+
+// ---------------------------------------------------------------------------
+// Clear all data / settings
+// ---------------------------------------------------------------------------
+
+/**
+ * Wipes every local store — app settings (reset to defaults), device
+ * profiles, the map topology (bindings + cached SNMP tables), the known-device
+ * ledger (and its buffered alerts) and the scan history. Returns the counts of
+ * what was cleared so the Settings screen can report it. This is destructive
+ * and cannot be undone; the renderer confirms before invoking it.
+ */
+export function clearAllData(): DataBackupCounts {
+  const counts = backupCounts(getDevices(), getTopology(), getLedgerData(), getHistory())
+  resetSettings()
+  replaceDevices({})
+  replaceTopology({ bindings: {}, switchTables: {} })
+  resetLedger()
+  clearHistory()
+  return counts
 }

@@ -5,6 +5,20 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.0] - 2026-08-14
+
+### Added
+
+- **UDP scanning (Phase 4)**: a new `udp` discovery method probes well-known UDP service ports with protocol-aware payloads — DNS (53), NTP (123), NetBIOS (137), SNMP (161, using the built-in SNMP v2c encoder), SSDP/UPnP (1900) and mDNS (5353) — and a host counts as online when any of them answers. This finds devices that drop ICMP and block the probed TCP ports but still run a UDP service (routers, NAS boxes, printers, smart-home gear)
+- **UDP port scan**: the standalone port scan now has a **TCP/UDP protocol toggle**. A UDP scan classifies each payload-capable port as **open** (a service replied), **filtered** (no answer — open|filtered, or a closed port on Windows, where the OS never surfaces ICMP port-unreachable to the socket) and, on Linux/macOS, **closed** (an ICMP Port Unreachable arrived). UDP results are shown in the device table as blue chips and in the detail dialog
+- UDP results are included in the CSV export as `udpOpenPorts` and `udpFilteredPorts` columns
+- **Clear all data and settings** (Settings → Danger zone): wipes every local store — device profiles, map connections and cached SNMP switch tables, the known-device ledger and its alerts, scan history and current scan results — and resets app settings and the theme to defaults, restoring a fresh-install state. The confirmation dialog reports exactly what was cleared
+- **Interactive live demo** hosted on GitHub Pages: the real renderer UI running in any browser against an in-memory simulated network (simulated discovery scans with live progress, TCP/UDP port scans, monitoring alerts, scan-history comparison). Deployed automatically by a new Pages workflow (`pages.yml`); also runnable locally via `npm run dev:demo` / `npm run build:demo`
+
+### Notes
+
+- UDP port scanning is protocol-aware: only ports with a deterministic unicast answer are probed, so arbitrary UDP ranges mostly report "filtered" — the Common preset uses exactly the six probe-capable ports
+
 ## [v0.5.2] - 2026-08-14
 
 ### Fixed

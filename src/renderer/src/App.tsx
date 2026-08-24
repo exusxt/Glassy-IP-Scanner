@@ -157,6 +157,42 @@ export default function App(): React.JSX.Element {
     )
   }, [])
 
+  const clearAllData = useCallback(async (): Promise<void> => {
+    if (
+      !window.confirm(
+        'Clear ALL data and settings? This permanently deletes device profiles, map connections and cached switch ' +
+          'tables, the known-device ledger, scan history and the current scan results, and resets app settings and ' +
+          'the theme to defaults. This cannot be undone.'
+      )
+    ) {
+      return
+    }
+    const counts = await window.api.clearAllData().catch(() => null)
+    if (!counts) {
+      window.alert('Could not clear the app data.')
+      return
+    }
+    // Reset every in-memory view so it matches the now-empty stores.
+    setSettings({ autoUpdate: false, skipUpdateVersion: null })
+    setDevices({})
+    setTopology({ switchTables: {}, bindings: {} })
+    setKnownDevices([])
+    setMonitorEvents([])
+    setHosts([])
+    hostsRef.current = []
+    setSummary(null)
+    setStatus('idle')
+    setProgress(null)
+    setLogs([])
+    setTheme('gallery')
+    window.alert(
+      `All data cleared:\n\n` +
+        `${counts.devices} device profile(s) · ${counts.bindings} connection(s) · ${counts.switchTables} switch ` +
+        `table(s) · ${counts.knownDevices} known device(s) · ${counts.historyEntries} scan(s)\n\n` +
+        `Settings and the theme were reset to defaults.`
+    )
+  }, [])
+
   // Hosts with each device's manual type override applied, so a corrected
   // classification (e.g. a Netgear switch read as a router) shows everywhere:
   // table, icons, filters, colors and the network map.
@@ -339,10 +375,11 @@ export default function App(): React.JSX.Element {
             onCheckNow={() => void updater.checkNow()}
             onBackupAllData={() => void backupAllData()}
             onRestoreAllData={() => void restoreAllData()}
+            onClearAllData={() => void clearAllData()}
           />
         )
     }
-  }, [screen, interfaces, effectiveHosts, summary, status, progress, logs, version, settings, devices, monitorEvents, knownDevices, topology, updateDevice, setBinding, clearBindings, refreshTopology, backupMapSettings, restoreMapSettings, backupAllData, restoreAllData, updater.state, updater.checkNow, saveSettings])
+  }, [screen, interfaces, effectiveHosts, summary, status, progress, logs, version, settings, devices, monitorEvents, knownDevices, topology, updateDevice, setBinding, clearBindings, refreshTopology, backupMapSettings, restoreMapSettings, backupAllData, restoreAllData, clearAllData, updater.state, updater.checkNow, saveSettings])
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden">

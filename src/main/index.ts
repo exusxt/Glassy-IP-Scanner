@@ -4,10 +4,10 @@
 import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { DeviceProfile, ExportFormat, ExportResult, HostResult, PortScanOptions, ScanEvent, ScanOptions, ScanState } from '../shared/types'
+import type { DataBackupCounts, DeviceProfile, ExportFormat, ExportResult, HostResult, PortScanOptions, ScanEvent, ScanOptions, ScanState } from '../shared/types'
 import { appVersion } from './app-version'
 import { exportScanResults } from './export'
-import { backupAllData, backupMapSettings, restoreAllData, restoreMapSettings } from './backup'
+import { backupAllData, backupMapSettings, clearAllData, restoreAllData, restoreMapSettings } from './backup'
 import { getDevices, setDeviceProfile } from './devices'
 import { clearHistory, diffScans, getHistory, recordScan as recordScanHistory } from './history'
 import { getKnownDevices, getKnownHosts, getMonitorEvents, recordScan as recordScanMonitor } from './monitor'
@@ -168,6 +168,15 @@ function registerIpc(): void {
     const result = restoreAllData(mainWindow)
     syncUpdaterSettings()
     return result
+  })
+
+  // Wipe every local store (settings, profiles, topology, ledger, history) and
+  // the in-memory scan results, so a fresh install state is restored.
+  ipcMain.handle('data:clear', (): DataBackupCounts => {
+    const counts = clearAllData()
+    scanManager.reset()
+    syncUpdaterSettings()
+    return counts
   })
 
   // Scan-results export (CSV / JSON via save dialog).

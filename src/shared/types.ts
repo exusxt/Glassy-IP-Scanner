@@ -20,6 +20,8 @@ export interface ScanMethods {
   icmp: boolean
   tcp: boolean
   arp: boolean
+  /** UDP: protocol-aware probes against well-known UDP service ports. */
+  udp: boolean
 }
 
 /** User-configurable scan parameters. */
@@ -32,6 +34,8 @@ export interface ScanOptions {
   methods: ScanMethods
   /** Ports probed when the TCP discovery method is enabled. */
   tcpPorts: number[]
+  /** UDP service ports probed when the UDP discovery method is enabled. */
+  udpPorts: number[]
 }
 
 /** Online/offline state of a scanned host. */
@@ -73,15 +77,34 @@ export interface HostResult {
   isGateway?: boolean
   /** Open TCP ports found by the built-in port scanner. */
   openPorts: number[]
+  /**
+   * UDP ports that answered a protocol-aware probe (service confirmed).
+   * Populated by the port scanner when run with protocol 'udp'.
+   */
+  udpOpenPorts: number[]
+  /**
+   * UDP ports that answered with an ICMP Port Unreachable (definitively closed
+   * — the host is alive but nothing listens there).
+   */
+  udpClosedPorts: number[]
+  /**
+   * UDP ports that gave no answer within the timeout ("open|filtered").
+   */
+  udpFilteredPorts: number[]
   firstSeen: string
   lastSeen: string
 }
 
-/** Options for a standalone TCP port scan over online hosts. */
+/** Which protocol a standalone port scan probes. */
+export type PortScanProtocol = 'tcp' | 'udp'
+
+/** Options for a standalone port scan over online hosts. */
 export interface PortScanOptions {
   ips: string[]
   ports: number[]
   timeoutMs: number
+  /** TCP by default; UDP uses protocol-aware probes. */
+  protocol: PortScanProtocol
 }
 
 /** Live counts pushed while a port scan runs. */

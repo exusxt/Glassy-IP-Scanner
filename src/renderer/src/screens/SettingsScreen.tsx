@@ -5,7 +5,7 @@
  * writes or reads a single JSON file holding every local store (app settings,
  * device profiles, map topology, the monitoring ledger and scan history).
  */
-import { Archive, BookOpen, Github, RefreshCw, Settings2, Undo2, Upload } from 'lucide-react'
+import { Archive, BookOpen, Github, RefreshCw, Settings2, Trash2, Undo2, Upload } from 'lucide-react'
 import type { UpdateState } from '../../../shared/types'
 import { Badge, Button, Checkbox, Panel } from '../components/ui'
 
@@ -40,7 +40,8 @@ export function SettingsScreen({
   updateState,
   onCheckNow,
   onBackupAllData,
-  onRestoreAllData
+  onRestoreAllData,
+  onClearAllData
 }: {
   version: string
   autoUpdate: boolean
@@ -51,6 +52,7 @@ export function SettingsScreen({
   onCheckNow: () => void
   onBackupAllData: () => void
   onRestoreAllData: () => void
+  onClearAllData: () => void
 }): React.JSX.Element {
   const status = statusLabel(updateState)
   const busy = updateState.phase === 'checking' || updateState.phase === 'downloading'
@@ -128,6 +130,20 @@ export function SettingsScreen({
             <li>Scan history</li>
           </ul>
         </div>
+      </Panel>
+
+      <Panel>
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-glassy-text">Danger zone</h3>
+          <p className="mt-0.5 text-xs text-glassy-muted">
+            Restore the app to a fresh-install state. Everything listed under Backup &amp; Restore is permanently
+            deleted, current scan results are cleared and settings and the theme reset to their defaults.
+          </p>
+        </div>
+
+        <Button variant="danger" onClick={onClearAllData}>
+          <Trash2 className="h-4 w-4" /> Clear all data and settings
+        </Button>
       </Panel>
 
       <Panel>

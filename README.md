@@ -6,6 +6,12 @@ Built with simplicity and performance in mind, Glassy IP Scanner makes network d
 
 > **Discover your network. Understand your devices. Stay in control.**
 
+## 🖥️ Live Demo — try it in your browser
+
+**[▶ Open the interactive demo](https://exusxt.github.io/Glassy-IP-Scanner/)** — the real application UI running against a simulated home network, no installation required.
+
+Run a discovery scan and watch devices appear in real time, run TCP/UDP port scans, explore the switch-aware network map, compare scan history, rename and tag devices, flip through all 14 themes — everything works exactly like in the desktop app. The demo network is entirely fictional; nothing is ever scanned or sent anywhere.
+
 ## ✨ Features
 
 > **Status icons:** ✅ fully implemented · 🟡 partially implemented · ❌ not implemented yet
@@ -46,7 +52,7 @@ Use multiple discovery techniques to improve device detection:
 * ✅ ICMP ping
 * ✅ ARP discovery
 * ✅ TCP probing
-* ❌ UDP discovery
+* ✅ UDP discovery (protocol-aware probes: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS)
 * ✅ DNS resolution
 * 🟡 mDNS / Bonjour (hostname resolution only)
 * 🟡 NetBIOS discovery (hostname resolution only)
@@ -62,9 +68,9 @@ Built-in port scanning for quickly identifying network services.
 * ✅ Common-port presets
 * ✅ Custom port ranges
 * ✅ TCP connect scanning
-* ❌ Optional UDP scanning
+* ✅ Optional UDP scanning (protocol-aware: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS)
 * ✅ Service detection (well-known port → service names)
-* 🟡 Port state detection (open vs closed; no "filtered" state)
+* ✅ Port state detection (open vs filtered; closed via ICMP port-unreachable on Linux/macOS)
 * ✅ Configurable timeouts
 * ✅ Concurrent scanning
 * ✅ Custom port lists (TCP probe ports + custom ranges)

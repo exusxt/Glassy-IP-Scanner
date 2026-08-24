@@ -30,6 +30,7 @@ import type {
   ScanSummary
 } from '../shared/types'
 import { detectDeviceType } from './device-type'
+import { buildGetNextRequest } from './snmp'
 import { lookupVendor, normalizeMac } from './vendors'
 
 // ---------------------------------------------------------------------------
@@ -253,6 +254,208 @@ function probePorts(ip: string, ports: number[], timeoutMs: number, signal: Abor
           finished++
           startOne()
           maybeDone()
+        })
+      }
+    }
+    startOne()
+  })
+}
+
+// ---------------------------------------------------------------------------
+// UDP probes (Phase 4)
+// ---------------------------------------------------------------------------
+
+/** Builds a DNS query for a hostname, used as a probe on ports 53/5353. */
+function buildDnsQuery(name: string): Buffer {
+  const header = Buffer.alloc(12)
+  header.writeUInt16BE(0x1234, 0)
+  header.writeUInt16BE(0x0100, 2)
+  header.writeUInt16BE(1, 4)
+  let body = appendDnsName(Buffer.alloc(0), name)
+  const tail = Buffer.alloc(4)
+  tail.writeUInt16BE(1, 0)
+  tail.writeUInt16BE(1, 2)
+  body = Buffer.concat([body, tail])
+  return Buffer.concat([header, body])
+}
+
+/** A NetBIOS name-service query for "*", which every responder answers. */
+function buildNetbiosNameQuery(): Buffer {
+  const msg = Buffer.alloc(49)
+  msg.writeUInt16BE(0x1234, 0)
+  msg.writeUInt16BE(0x0000, 2)
+  msg.writeUInt16BE(1, 4)
+  msg.writeUInt8(0x20, 12)
+  for (let i = 0; i < 16; i++) {
+    msg.writeUInt8(0x41 + ((0x2a >> 4) & 0x0f), 13 + i * 2)
+    msg.writeUInt8(0x41 + (0x2a & 0x0f), 13 + i * 2 + 1)
+  }
+  msg.writeUInt16BE(0x0020, 45) // NB
+  msg.writeUInt16BE(0x0001, 47) // IN
+  return msg
+}
+
+/** NTP v3 client request (48 bytes; version/mode 0x1b in the first byte). */
+const NTP_CLIENT_REQUEST = (() => {
+  const b = Buffer.alloc(48)
+  b[0] = 0x1b
+  return b
+})()
+
+/** SSDP M-SEARCH, the discovery request every UPnP device understands. */
+const SSDP_MSEARCH = Buffer.from(
+  'M-SEARCH * HTTP/1.1\r\n' +
+    'HOST: 239.255.255.250:1900\r\n' +
+    'MAN: "ssdp:discover"\r\n' +
+    'MX: 1\r\n' +
+    'ST: upnp:rootdevice\r\n' +
+    '\r\n',
+  'ascii'
+)
+
+/**
+ * Protocol-aware probe payloads for the well-known UDP service ports. Only
+ * ports that deterministically answer a unicast request are included — probing
+ * a port without a matching payload would be indistinguishable from "filtered".
+ */
+const UDP_PAYLOADS: Record<number, Buffer> = {
+  53: buildDnsQuery('example.com'),
+  123: NTP_CLIENT_REQUEST,
+  137: buildNetbiosNameQuery(),
+  161: buildGetNextRequest('public', 1, [1, 3, 6, 1, 2, 1, 1, 1, 0]),
+  1900: SSDP_MSEARCH,
+  5353: buildDnsQuery('_services._dns-sd._udp.local')
+}
+
+/**
+ * UDP liveness probe for host discovery. Fires protocol-aware payloads at the
+ * host's well-known UDP ports and counts as "up" any answer — a real service
+ * response, or (on Linux/macOS, where the OS surfaces it as ECONNREFUSED /
+ * ECONNRESET) an ICMP Port Unreachable from an alive-but-not-listening host.
+ * A dead host silently drops the datagrams and the probe times out.
+ */
+function udpProbe(ip: string, ports: number[], timeoutMs: number, signal: AbortSignal): Promise<{ up: boolean; ms: number | null }> {
+  return new Promise((resolve) => {
+    const targets = ports.filter((p) => UDP_PAYLOADS[p] !== undefined)
+    if (targets.length === 0) {
+      resolve({ up: false, ms: null })
+      return
+    }
+    const socket = dgram.createSocket('udp4')
+    const t0 = Date.now()
+    let up = false
+    let best = Infinity
+    let done = false
+    const finish = (): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      try {
+        socket.close()
+      } catch {
+        // already closed
+      }
+      resolve({ up, ms: up ? best : null })
+    }
+    const onAbort = (): void => finish()
+    signal.addEventListener('abort', onAbort, { once: true })
+    socket.on('message', () => {
+      up = true
+      best = Math.min(best, Date.now() - t0)
+    })
+    socket.on('error', (err) => {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ECONNREFUSED' || code === 'ECONNRESET') {
+        up = true
+        best = Math.min(best, Date.now() - t0)
+      }
+    })
+    const timer = setTimeout(finish, timeoutMs)
+    socket.bind(0, () => {
+      for (const port of targets) socket.send(UDP_PAYLOADS[port], port, ip)
+    })
+  })
+}
+
+/**
+ * UDP port scan: probes each payload-capable port on one host with a fresh
+ * socket so an ICMP-unreachable reset on Windows can't poison the others.
+ * Classifies ports as open (service answered), closed (host sent ICMP Port
+ * Unreachable) or filtered (no answer within the timeout, i.e. open|filtered).
+ */
+function probeUdpPorts(
+  ip: string,
+  ports: number[],
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<{ open: number[]; closed: number[]; filtered: number[] }> {
+  return new Promise((resolve) => {
+    const targets = ports.filter((p) => UDP_PAYLOADS[p] !== undefined)
+    if (targets.length === 0) {
+      resolve({ open: [], closed: [], filtered: [] })
+      return
+    }
+    const open: number[] = []
+    const closed: number[] = []
+    const filtered: number[] = []
+    const limit = Math.min(16, targets.length)
+    const sockets = new Set<dgram.Socket>()
+    const onAbort = (): void => {
+      for (const s of sockets) {
+        try {
+          s.close()
+        } catch {
+          // already closed
+        }
+      }
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    let next = 0
+    let active = 0
+    let finished = 0
+    const maybeDone = (): void => {
+      if (finished === targets.length) {
+        signal.removeEventListener('abort', onAbort)
+        resolve({
+          open: open.sort((a, b) => a - b),
+          closed: closed.sort((a, b) => a - b),
+          filtered: filtered.sort((a, b) => a - b)
+        })
+      }
+    }
+    const startOne = (): void => {
+      while (active < limit && next < targets.length) {
+        const port = targets[next++]
+        active++
+        const sock = dgram.createSocket('udp4')
+        sockets.add(sock)
+        let settled = false
+        let timer: NodeJS.Timeout | null = null
+        const cleanup = (bucket: number[] | null): void => {
+          if (settled) return
+          settled = true
+          if (timer) clearTimeout(timer)
+          sockets.delete(sock)
+          try {
+            sock.close()
+          } catch {
+            // already closed
+          }
+          if (bucket) bucket.push(port)
+          active--
+          finished++
+          startOne()
+          maybeDone()
+        }
+        sock.on('message', () => cleanup(open))
+        sock.on('error', (err) => {
+          const code = (err as NodeJS.ErrnoException).code
+          cleanup(code === 'ECONNREFUSED' || code === 'ECONNRESET' ? closed : null)
+        })
+        timer = setTimeout(() => cleanup(filtered), timeoutMs)
+        sock.bind(0, () => {
+          sock.send(UDP_PAYLOADS[port], port, ip)
         })
       }
     }
@@ -676,6 +879,20 @@ export class ScanManager extends EventEmitter {
   }
 
   /**
+   * Clears the in-memory scan results and returns to idle (used by the
+   * Settings screen's "clear all data and settings" action).
+   */
+  reset(): void {
+    this.status = 'idle'
+    this.hosts = []
+    this.summary = null
+    this.options = null
+    this.doneCount = 0
+    this.cancelled = false
+    this.paused = false
+  }
+
+  /**
    * Registers a provider of persisted known-device records. After every scan
    * the manager folds previously-detected devices that sit inside the scanned
    * range but were not reachable into the results, so they keep appearing as
@@ -847,6 +1064,9 @@ export class ScanManager extends EventEmitter {
         via: [],
         deviceType: 'unknown',
         openPorts: [],
+        udpOpenPorts: [],
+        udpClosedPorts: [],
+        udpFilteredPorts: [],
         firstSeen: '',
         lastSeen: ''
       }
@@ -891,6 +1111,14 @@ export class ScanManager extends EventEmitter {
       const r = await tcpProbe(ip, opts.tcpPorts, opts.timeoutMs, signal)
       if (r.up) {
         via.push('tcp')
+        latencies.push(r.ms ?? 0)
+      }
+    }
+
+    if (opts.methods.udp) {
+      const r = await udpProbe(ip, opts.udpPorts, opts.timeoutMs, signal)
+      if (r.up) {
+        via.push('udp')
         latencies.push(r.ms ?? 0)
       }
     }
@@ -967,19 +1195,24 @@ export class ScanManager extends EventEmitter {
       deviceType: detectDeviceType({ hostname, vendor, isGateway: ip === this.gatewayIp }),
       isGateway: ip === this.gatewayIp,
       openPorts: [],
+      udpOpenPorts: [],
+      udpClosedPorts: [],
+      udpFilteredPorts: [],
       firstSeen: now,
       lastSeen: now
     }
   }
 
   /**
-   * Standalone TCP port scan (Phase 2). Probes `ports` on the given online
-   * hosts, updates each host's `openPorts` (re-emitted as a 'host' event so
-   * the UI table refreshes) and streams 'portProgress'/'portDone' events.
-   * Only runs outside a discovery scan.
+   * Standalone port scan (Phase 2, extended with UDP in Phase 4). Probes
+   * `ports` on the given online hosts with the selected protocol (TCP connect
+   * or UDP protocol-aware), updates each host's port fields (re-emitted as a
+   * 'host' event so the UI table refreshes) and streams
+   * 'portProgress'/'portDone' events. Only runs outside a discovery scan.
    */
   async scanPorts(options: PortScanOptions): Promise<void> {
     if (this.status === 'running' || this.status === 'paused') return
+    const protocol = options.protocol ?? 'tcp'
     const onlineByIp = new Map(this.hosts.filter((h) => h.status === 'online').map((h) => [h.ip, h]))
     const ips = options.ips.filter((ip) => onlineByIp.has(ip))
     const ports = [...new Set(options.ports)]
@@ -989,22 +1222,40 @@ export class ScanManager extends EventEmitter {
       this.log('warn', 'Port scan skipped: no online devices or no ports configured')
       return
     }
-    this.log('info', `Port scanning ${ips.length} device(s) across ${ports.length} port(s)…`)
+    this.log('info', `${protocol.toUpperCase()} port scanning ${ips.length} device(s) across ${ports.length} port(s)…`)
     const timeoutMs = Math.max(100, options.timeoutMs)
     const signal = new AbortController().signal
     let scanned = 0
     await runWorkers(ips, 20, async (ip) => {
-      const open = await probePorts(ip, ports, timeoutMs, signal)
       const host = onlineByIp.get(ip)
-      if (host) {
-        host.openPorts = open
-        this.emitEvent({ type: 'host', host: { ...host } })
+      if (protocol === 'udp') {
+        const r = await probeUdpPorts(ip, ports, timeoutMs, signal)
+        if (host) {
+          host.udpOpenPorts = r.open
+          host.udpClosedPorts = r.closed
+          host.udpFilteredPorts = r.filtered
+          this.emitEvent({ type: 'host', host: { ...host } })
+        }
+      } else {
+        const open = await probePorts(ip, ports, timeoutMs, signal)
+        if (host) {
+          host.openPorts = open
+          this.emitEvent({ type: 'host', host: { ...host } })
+        }
       }
       scanned++
       this.emitEvent({ type: 'portProgress', progress: { scanned, total: ips.length, currentIp: ip } })
     })
-    const open = this.hosts.reduce((n, h) => n + h.openPorts.length, 0)
-    this.emitEvent({ type: 'portDone', scanned, open })
-    this.log('info', `Port scan complete: ${open} open port(s) found`)
+    if (protocol === 'udp') {
+      const open = this.hosts.reduce((n, h) => n + h.udpOpenPorts.length, 0)
+      const closed = this.hosts.reduce((n, h) => n + h.udpClosedPorts.length, 0)
+      const filtered = this.hosts.reduce((n, h) => n + h.udpFilteredPorts.length, 0)
+      this.emitEvent({ type: 'portDone', scanned, open: open + closed })
+      this.log('info', `UDP port scan complete: ${open} open, ${closed} closed, ${filtered} filtered port(s)`)
+    } else {
+      const open = this.hosts.reduce((n, h) => n + h.openPorts.length, 0)
+      this.emitEvent({ type: 'portDone', scanned, open })
+      this.log('info', `Port scan complete: ${open} open port(s) found`)
+    }
   }
 }

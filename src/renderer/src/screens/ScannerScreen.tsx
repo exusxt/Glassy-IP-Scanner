@@ -62,6 +62,9 @@ const PORT_PRESET_LABELS: Record<PortPresetId, string> = {
   custom: 'Custom range'
 }
 
+/** Protocol-aware UDP ports with a deterministic unicast answer (Phase 4). */
+const UDP_COMMON_PORTS = [53, 123, 137, 161, 1900, 5353]
+
 function parsePorts(input: string): number[] {
   return [...new Set(input.split(',').map((p) => p.trim()).filter(Boolean).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 65535))]
 }
@@ -146,6 +149,14 @@ function DeviceDetailsModal({
               <span className="shrink-0 text-glassy-muted">Open ports</span>
               <span className="truncate text-glassy-text">
                 {host.openPorts.map((p) => `${p}/${portServiceName(p)}`).join(', ')}
+              </span>
+            </div>
+          ) : null}
+          {host.udpOpenPorts.length > 0 ? (
+            <div className="flex justify-between gap-2">
+              <span className="shrink-0 text-glassy-muted">UDP open ports</span>
+              <span className="truncate text-glassy-text">
+                {host.udpOpenPorts.map((p) => `${p}/${portServiceName(p)}`).join(', ')}
               </span>
             </div>
           ) : null}
@@ -251,7 +262,9 @@ export function ScannerScreen({
   const [icmp, setIcmp] = useState(true)
   const [tcp, setTcp] = useState(true)
   const [arp, setArp] = useState(true)
+  const [udp, setUdp] = useState(false)
   const [portsInput, setPortsInput] = useState('80,443')
+  const [udpPortsInput, setUdpPortsInput] = useState('53,123,137,161,1900,5353')
   const [starting, setStarting] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('ip')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
@@ -262,6 +275,7 @@ export function ScannerScreen({
   const [favoritesOnly, setFavoritesOnly] = useState(false)
 
   const [portPreset, setPortPreset] = useState<PortPresetId>('common')
+  const [portProtocol, setPortProtocol] = useState<'tcp' | 'udp'>('tcp')
   const [rangeFrom, setRangeFrom] = useState(1)
   const [rangeTo, setRangeTo] = useState(1024)
   const [portScanning, setPortScanning] = useState(false)
@@ -288,6 +302,7 @@ export function ScannerScreen({
   const targetValid = VALID_TARGET.test(target.trim())
   const scanning = status === 'running' || status === 'paused'
   const profiles = useMemo(() => new Map(Object.entries(devices)), [devices])
+  const methodToggles = { icmp, tcp, arp, udp } as Record<'icmp' | 'tcp' | 'arp' | 'udp', boolean>
 
   const doScan = async (): Promise<void> => {
     if (!targetValid || scanning) return
@@ -298,8 +313,9 @@ export function ScannerScreen({
         concurrency,
         timeoutMs,
         retries,
-        methods: { icmp, tcp, arp },
-        tcpPorts: tcp ? parsePorts(portsInput) : []
+        methods: { icmp, tcp, arp, udp },
+        tcpPorts: tcp ? parsePorts(portsInput) : [],
+        udpPorts: udp ? parsePorts(udpPortsInput) : []
       })
       onStatusChange(state.status)
     } finally {
@@ -318,12 +334,17 @@ export function ScannerScreen({
   const runPortScan = async (): Promise<void> => {
     const ips = hosts.filter((h) => h.status === 'online').map((h) => h.ip)
     if (ips.length === 0 || portScanning) return
-    const ports = portPreset === 'custom' ? expandPortRange(rangeFrom, rangeTo) : PORT_PRESETS[portPreset]
+    const ports =
+      portPreset === 'custom'
+        ? expandPortRange(rangeFrom, rangeTo)
+        : portProtocol === 'udp'
+          ? UDP_COMMON_PORTS
+          : PORT_PRESETS[portPreset]
     if (ports.length === 0) return
     setPortScanning(true)
     setPortProgress(null)
     try {
-      await window.api.scanPorts({ ips, ports, timeoutMs })
+      await window.api.scanPorts({ ips, ports, timeoutMs, protocol: portProtocol })
     } finally {
       setPortScanning(false)
     }
@@ -400,7 +421,7 @@ export function ScannerScreen({
           cmp = a.deviceType.localeCompare(b.deviceType)
           break
         case 'ports':
-          cmp = a.openPorts.length - b.openPorts.length
+          cmp = a.openPorts.length + a.udpOpenPorts.length - (b.openPorts.length + b.udpOpenPorts.length)
           break
         case 'latency':
           cmp = (a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity)
@@ -488,9 +509,9 @@ export function ScannerScreen({
 
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {(['icmp', 'tcp', 'arp'] as const).map((m) => {
-              const active = m === 'icmp' ? icmp : m === 'tcp' ? tcp : arp
-              const set = m === 'icmp' ? setIcmp : m === 'tcp' ? setTcp : setArp
+            {(['icmp', 'tcp', 'arp', 'udp'] as const).map((m) => {
+              const active = methodToggles[m]
+              const set = m === 'icmp' ? setIcmp : m === 'tcp' ? setTcp : m === 'arp' ? setArp : setUdp
               return (
                 <button
                   key={m}
@@ -514,6 +535,18 @@ export function ScannerScreen({
                   value={portsInput}
                   onChange={(e) => setPortsInput(e.target.value)}
                   placeholder="80,443"
+                  spellCheck={false}
+                  className="glass-input w-40 rounded-lg px-3 py-1.5 font-mono text-sm text-glassy-text caret-glassy-accent"
+                />
+              </label>
+            ) : null}
+            {udp ? (
+              <label className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold uppercase tracking-wider text-glassy-muted">UDP ports</span>
+                <input
+                  value={udpPortsInput}
+                  onChange={(e) => setUdpPortsInput(e.target.value)}
+                  placeholder="53,123,161"
                   spellCheck={false}
                   className="glass-input w-40 rounded-lg px-3 py-1.5 font-mono text-sm text-glassy-text caret-glassy-accent"
                 />
@@ -574,18 +607,39 @@ export function ScannerScreen({
         <Panel className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-glassy-muted">TCP port scan</div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-glassy-muted">Port scan</div>
               <div className="mt-0.5 text-[11px] text-glassy-muted">
-                Probes the selected ports on all {onlineHosts.length} online device(s); open ports are tagged with their service.
+                {portProtocol === 'udp'
+                  ? 'Probes protocol-aware UDP ports (DNS, NTP, NetBIOS, SNMP, SSDP, mDNS). Open = service answered · filtered = no reply (closed = ICMP port unreachable on Linux/macOS).'
+                  : `Probes the selected ports on all ${onlineHosts.length} online device(s); open ports are tagged with their service.`}
               </div>
             </div>
             <div className="flex flex-wrap items-end gap-2">
+              <div className="flex items-center gap-1 rounded-full border border-glassy-borderlight bg-glassy-panel2/60 p-0.5">
+                {(['tcp', 'udp'] as const).map((proto) => (
+                  <button
+                    key={proto}
+                    type="button"
+                    onClick={() => setPortProtocol(proto)}
+                    className={cn(
+                      'rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wider transition-colors',
+                      portProtocol === proto
+                        ? 'bg-glassy-accent/15 text-glassy-accent'
+                        : 'text-glassy-muted hover:text-glassy-text'
+                    )}
+                  >
+                    {proto}
+                  </button>
+                ))}
+              </div>
               <label className="flex w-40 flex-col gap-1.5">
                 <span className="text-xs font-semibold uppercase tracking-wider text-glassy-muted">Preset</span>
                 <Select value={portPreset} onChange={(e) => setPortPreset(e.target.value as PortPresetId)}>
-                  {(Object.keys(PORT_PRESET_LABELS) as PortPresetId[]).map((id) => (
-                    <option key={id} value={id}>{PORT_PRESET_LABELS[id]}</option>
-                  ))}
+                  {(Object.keys(PORT_PRESET_LABELS) as PortPresetId[])
+                    .filter((id) => portProtocol === 'tcp' || id === 'common' || id === 'custom')
+                    .map((id) => (
+                      <option key={id} value={id}>{PORT_PRESET_LABELS[id]}</option>
+                    ))}
                 </Select>
               </label>
               {portPreset === 'custom' ? (
@@ -776,23 +830,41 @@ export function ScannerScreen({
                       <td className="px-4 py-2">
                         <DeviceTypeIcon type={host.deviceType} withLabel className="text-glassy-accent/70" />
                       </td>
-                      <td className="max-w-36 px-4 py-2">
-                        {host.openPorts.length > 0 ? (
-                          <span className="flex flex-wrap gap-1">
-                            {host.openPorts.slice(0, 4).map((p) => (
+                      <td className="max-w-44 px-4 py-2">
+                        <span className="flex flex-wrap gap-1">
+                          {host.openPorts.slice(0, 3).map((p) => (
+                            <span
+                              key={`t${p}`}
+                              title={`${p} · ${portServiceName(p)} (TCP)`}
+                              className="rounded bg-glassy-good/10 px-1.5 py-0.5 font-mono text-[10px] text-glassy-good"
+                            >
+                              {p}
+                            </span>
+                          ))}
+                          {host.openPorts.length > 3 ? <span className="text-[10px] text-glassy-muted">+{host.openPorts.length - 3}</span> : null}
+                          {host.udpOpenPorts.slice(0, 3).map((p) => (
+                            <span
+                              key={`u${p}`}
+                              title={`${p} · ${portServiceName(p)} (UDP)`}
+                              className="rounded bg-glassy-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-glassy-accent"
+                            >
+                              {p}u
+                            </span>
+                          ))}
+                          {host.udpOpenPorts.length > 3 ? <span className="text-[10px] text-glassy-muted">+{host.udpOpenPorts.length - 3}</span> : null}
+                          {host.openPorts.length === 0 && host.udpOpenPorts.length === 0 ? (
+                            host.udpClosedPorts.length > 0 || host.udpFilteredPorts.length > 0 ? (
                               <span
-                                key={p}
-                                title={`${p} · ${portServiceName(p)}`}
-                                className="rounded bg-glassy-good/10 px-1.5 py-0.5 font-mono text-[10px] text-glassy-good"
+                                title={`UDP scan ran but nothing was open: ${host.udpClosedPorts.length} closed, ${host.udpFilteredPorts.length} filtered`}
+                                className="rounded bg-glassy-warn/10 px-1.5 py-0.5 text-[10px] text-glassy-warn"
                               >
-                                {p}
+                                UDP
                               </span>
-                            ))}
-                            {host.openPorts.length > 4 ? <span className="text-[10px] text-glassy-muted">+{host.openPorts.length - 4}</span> : null}
-                          </span>
-                        ) : (
-                          <span className="text-glassy-muted/60">—</span>
-                        )}
+                            ) : (
+                              <span className="text-glassy-muted/60">—</span>
+                            )
+                          ) : null}
+                        </span>
                       </td>
                       <td className="px-4 py-2 font-mono text-xs text-glassy-muted">
                         {host.latencyMs !== null ? `${host.latencyMs} ms` : '—'}
