@@ -39,6 +39,7 @@
           <li><a href="#how">How it works</a></li>
           <li><a href="#themes">Themes</a></li>
           <li><a href="#faq">FAQ</a></li>
+          <li><a href="demo/">Live demo</a></li>
           <li>
             <a
               class="btn btn-primary nav-cta"
@@ -55,7 +56,7 @@
       <section class="hero">
         <div class="wrap">
           <span class="chip hero-badge">
-            <b>v0.5.1</b> · local-first · no account
+            <b>v0.6.0</b> · local-first · no account
           </span>
           <h1>
             Discover your network.<br />
@@ -78,6 +79,14 @@
                 <path d="M12 15V3" />
               </svg>
               Download for free
+            </a>
+            <a
+              class="btn btn-primary"
+              href="demo/"
+              target="_blank"
+              rel="noopener"
+            >
+              Try the live demo
             </a>
             <a
               class="btn btn-ghost"
@@ -103,74 +112,28 @@
                 <span class="win-dot g"></span>
                 <span class="win-title">Glassy IP Scanner</span>
               </div>
-              <div class="win-body">
-                <div class="win-toolbar">
-                  <span class="win-input">192.168.1.0/24</span>
-                  <button class="win-btn">Scan</button>
-                </div>
-                <table class="win-table">
-                  <thead>
-                    <tr>
-                      <th>IP</th>
-                      <th>Hostname</th>
-                      <th>Vendor</th>
-                      <th>Type</th>
-                      <th>Ports</th>
-                      <th>Latency</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="st-on"><span class="st-dot"></span><span class="dev">192.168.1.1</span></td>
-                      <td class="host">fritz.box</td>
-                      <td class="vendor">AVM</td>
-                      <td><span class="type-tag">router</span></td>
-                      <td class="host">80, 443, 53</td>
-                      <td class="host">2 ms</td>
-                    </tr>
-                    <tr>
-                      <td class="st-new"><span class="st-dot"></span><span class="dev">192.168.1.24</span></td>
-                      <td class="host">exus-nas-01</td>
-                      <td class="vendor">Synology</td>
-                      <td><span class="type-tag">nas</span></td>
-                      <td class="host">22, 5000, 5001</td>
-                      <td class="host">3 ms</td>
-                    </tr>
-                    <tr>
-                      <td class="st-on"><span class="st-dot"></span><span class="dev">192.168.1.37</span></td>
-                      <td class="host">iPhone-Exus</td>
-                      <td class="vendor">Apple</td>
-                      <td><span class="type-tag">phone</span></td>
-                      <td class="host">—</td>
-                      <td class="host">11 ms</td>
-                    </tr>
-                    <tr>
-                      <td class="st-on"><span class="st-dot"></span><span class="dev">192.168.1.62</span></td>
-                      <td class="host">PS5-2681A0</td>
-                      <td class="vendor">Sony</td>
-                      <td><span class="type-tag">console</span></td>
-                      <td class="host">9295</td>
-                      <td class="host">8 ms</td>
-                    </tr>
-                    <tr>
-                      <td class="st-off"><span class="st-dot"></span><span class="dev">192.168.1.88</span></td>
-                      <td class="host">printer-01</td>
-                      <td class="vendor">Brother</td>
-                      <td><span class="type-tag">printer</span></td>
-                      <td class="host">515, 631</td>
-                      <td class="host">offline</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div class="win-footer">
-                  <span>14 hosts online · <b>2 new</b> · 1 offline</span>
-                  <span>scan 4.2s · saved to history</span>
-                </div>
-              </div>
+              <iframe
+                class="win-frame"
+                src="demo/"
+                title="Glassy IP Scanner — interactive live demo"
+                loading="lazy"
+              ></iframe>
             </div>
             <span class="float-chip fc-1"><span class="dot"></span>2 new devices</span>
             <span class="float-chip fc-2"><span class="dot"></span>14 hosts online</span>
             <span class="float-chip fc-3"><span class="dot"></span>monitoring active</span>
+          </div>
+
+          <div class="shot-actions">
+            <a
+              class="btn btn-primary animate-glow"
+              href="demo/"
+              target="_blank"
+              rel="noopener"
+            >
+              Open full-screen demo
+            </a>
+            <span class="chip">Interactive · simulated network · nothing leaves your browser</span>
           </div>
         </div>
       </section>

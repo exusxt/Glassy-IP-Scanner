@@ -337,6 +337,7 @@ kbd,
   backdrop-filter: blur(14px) saturate(150%);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
   animation: float 3.4s ease-in-out infinite;
+  pointer-events: none;
 }
 .float-chip .dot {
   width: 8px;
@@ -368,6 +369,23 @@ kbd,
 }
 .fc-3 .dot {
   background: var(--glassy-accent2);
+}
+
+/* Live demo window. */
+.win-frame {
+  display: block;
+  width: 100%;
+  height: clamp(440px, 62vh, 640px);
+  border: 0;
+  background: var(--glassy-deep);
+}
+.shot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 22px;
 }
 
 /* Mock app window content. */
