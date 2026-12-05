@@ -47,14 +47,6 @@ linux:
       arch:
         - x64
         - arm64
-    - target: rpm
-      arch:
-        - x64
-        - arm64
-    - target: pacman
-      arch:
-        - x64
-        - arm64
   category: Utility
   maintainer: exusxt
   synopsis: Discover devices on your local network
