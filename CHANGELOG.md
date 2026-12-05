@@ -5,6 +5,16 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.0] - 2026-12-05
+
+### Overhauled
+
+- Hardened the IPv4 discovery engine with bounded CIDR/range expansion, safer main-process option validation, 256-worker concurrency limits and protection against starting or resetting a scan while it is paused or running
+- Corrected localized ping detection and removed macOS stale-ARP false positives
+- Made UDP port reporting consistent: unsupported protocol payload ports are classified as filtered rather than silently omitted
+- Prevented oversized scan targets and empty discovery-method selections from starting
+- Added the UDP closed-port column to CSV exports and protected CSV text cells from spreadsheet formula injection
+
 ## [v1.0.0] - 2026-12-05
 
 ### Stable release

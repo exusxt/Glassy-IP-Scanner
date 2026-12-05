@@ -28,7 +28,42 @@ import { DeviceTypeIcon } from '../components/DeviceTypeIcon'
 import { Badge, Button, Field, Input, Panel, ProgressBar, Select, Spinner } from '../components/ui'
 import { cn, DEVICE_TYPE_META, portServiceName } from '../lib'
 
-const VALID_TARGET = /^(?:((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\/(?:[1-9]|[12]\d|3[0-2]))|((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:-((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d))?$/
+const MAX_SCAN_HOSTS = 65536
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/
+
+function ipToInt(ip: string): number {
+  return ip.split('.').reduce((acc, octet) => (acc << 8) + Number(octet), 0) >>> 0
+}
+
+function targetHostCount(target: string): number {
+  const value = target.trim()
+  if (!value) return 0
+  if (value.includes('/')) {
+    const [network, prefixText] = value.split('/')
+    const prefix = Number(prefixText)
+    if (!IPV4.test(network) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return 0
+    const usable = 2 ** (32 - prefix)
+    if (usable > MAX_SCAN_HOSTS) return 0
+    if (prefix >= 31) return usable
+    return Math.max(0, usable - 2)
+  }
+  if (value.includes('-')) {
+    const [startText, endText] = value.split('-').map((part) => part.trim())
+    if (!IPV4.test(startText)) return 0
+    let end = endText
+    if (/^\d{1,3}$/.test(endText)) {
+      const parts = startText.split('.')
+      end = `${parts[0]}.${parts[1]}.${parts[2]}.${endText}`
+    }
+    if (!IPV4.test(end)) return 0
+    const start = ipToInt(startText)
+    const finish = ipToInt(end)
+    if (finish < start) return 0
+    const count = finish - start + 1
+    return count <= MAX_SCAN_HOSTS ? count : 0
+  }
+  return IPV4.test(value) ? 1 : 0
+}
 
 type SortKey = 'status' | 'device' | 'ip' | 'mac' | 'type' | 'ports' | 'latency'
 type SortDir = 'asc' | 'desc'
@@ -299,13 +334,16 @@ export function ScannerScreen({
     return off
   }, [])
 
-  const targetValid = VALID_TARGET.test(target.trim())
+  const targetHostCountValue = targetHostCount(target)
+  const targetValid = targetHostCountValue > 0
+  const targetTooLarge = target.trim().length > 0 && targetValid === false
+  const noDiscoveryMethod = !icmp && !tcp && !arp && !udp
   const scanning = status === 'running' || status === 'paused'
   const profiles = useMemo(() => new Map(Object.entries(devices)), [devices])
   const methodToggles = { icmp, tcp, arp, udp } as Record<'icmp' | 'tcp' | 'arp' | 'udp', boolean>
 
   const doScan = async (): Promise<void> => {
-    if (!targetValid || scanning) return
+    if (!targetValid || noDiscoveryMethod || scanning) return
     setStarting(true)
     try {
       const state = await window.api.scan({
@@ -481,11 +519,16 @@ export function ScannerScreen({
                 </button>
               ))}
             </div>
+            {targetTooLarge ? (
+              <span className="text-[11px] text-glassy-bad">
+                Target is invalid or exceeds the 65,536-address safety limit.
+              </span>
+            ) : null}
           </label>
 
           <div className="grid grid-cols-3 gap-2">
             {[
-              { label: 'Concurrency', value: concurrency, set: setConcurrency, min: 1, max: 1000 },
+              { label: 'Concurrency', value: concurrency, set: setConcurrency, min: 1, max: 256 },
               { label: 'Timeout (ms)', value: timeoutMs, set: setTimeoutMs, min: 50, max: 10000 },
               { label: 'Retries', value: retries, set: setRetries, min: 0, max: 10 }
             ].map((field) => (
@@ -552,6 +595,9 @@ export function ScannerScreen({
                 />
               </label>
             ) : null}
+            {noDiscoveryMethod ? (
+              <span className="text-[11px] text-glassy-bad">Enable at least one discovery method.</span>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -571,7 +617,7 @@ export function ScannerScreen({
                 </Button>
               </>
             ) : (
-              <Button variant="primary" size="sm" onClick={() => void doScan()} disabled={!targetValid || starting}>
+              <Button variant="primary" size="sm" onClick={() => void doScan()} disabled={!targetValid || noDiscoveryMethod || starting}>
                 {starting ? <Spinner className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
                 {summary && summary.target === target.trim() ? 'Scan again' : 'Start scan'}
               </Button>

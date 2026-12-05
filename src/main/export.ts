@@ -14,7 +14,8 @@ const EXPORT_APP = 'Glassy IP Scanner'
 
 /** Quotes a CSV cell when it contains a comma, quote or newline; "" escapes quotes. */
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? '' : String(value)
+  let s = value === null || value === undefined ? '' : String(value)
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
   return s
 }
@@ -32,6 +33,7 @@ function toCsv(hosts: HostResult[]): string {
     'via',
     'openPorts',
     'udpOpenPorts',
+    'udpClosedPorts',
     'udpFilteredPorts',
     'gateway',
     'firstSeen',
@@ -49,9 +51,10 @@ function toCsv(hosts: HostResult[]): string {
         escapeCsvCell(h.deviceType),
         escapeCsvCell(h.latencyMs),
         escapeCsvCell((h.via ?? []).join(' ')),
-        escapeCsvCell(h.openPorts.join(' ')),
-        escapeCsvCell(h.udpOpenPorts.join(' ')),
-        escapeCsvCell(h.udpFilteredPorts.join(' ')),
+        escapeCsvCell((h.openPorts ?? []).join(' ')),
+        escapeCsvCell((h.udpOpenPorts ?? []).join(' ')),
+        escapeCsvCell((h.udpClosedPorts ?? []).join(' ')),
+        escapeCsvCell((h.udpFilteredPorts ?? []).join(' ')),
         escapeCsvCell(h.isGateway ? 'yes' : 'no'),
         escapeCsvCell(h.firstSeen),
         escapeCsvCell(h.lastSeen)

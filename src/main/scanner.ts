@@ -37,6 +37,8 @@ import { lookupVendor, normalizeMac } from './vendors'
 // Network / address helpers
 // ---------------------------------------------------------------------------
 
+export const MAX_SCAN_HOSTS = 65536
+
 function ipToInt(ip: string): number {
   return ip.split('.').reduce((acc, octet) => (acc << 8) + Number(octet), 0) >>> 0
 }
@@ -78,6 +80,7 @@ function expandCidr(cidr: string): string[] {
   if (!isValidIpv4(net) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return []
   const netInt = ipToInt(net) & maskBits(prefix)
   const size = 2 ** (32 - prefix)
+  if (size > MAX_SCAN_HOSTS) return []
   const first = prefix >= 31 ? 0 : 1
   const last = prefix >= 31 ? size - 1 : size - 2
   const hosts: string[] = []
@@ -100,6 +103,7 @@ function expandRange(range: string): string[] {
   const startInt = ipToInt(a)
   const endInt = ipToInt(end)
   if (startInt > endInt) return []
+  if (endInt - startInt + 1 > MAX_SCAN_HOSTS) return []
   const hosts: string[] = []
   for (let i = startInt; i <= endInt; i++) hosts.push(intToIp(i))
   return hosts
@@ -158,7 +162,7 @@ function pingProbe(ip: string, timeoutMs: number, signal: AbortSignal): Promise<
       const e = err as NodeJS.ErrnoException & { code?: number | string } | null
       const code = err === null ? 0 : typeof e?.code === 'number' ? e.code : -1
       const out = stdout ?? ''
-      const up = code === 0 && /(TTL=|time[=<]|bytes=)/i.test(out)
+      const up = code === 0
       const m = /time[=<]\s*([\d.]+)\s*ms/i.exec(out)
       resolve({ up, ms: up && m ? Number(m[1]) : null })
     })
@@ -391,7 +395,7 @@ function probeUdpPorts(
   signal: AbortSignal
 ): Promise<{ open: number[]; closed: number[]; filtered: number[] }> {
   return new Promise((resolve) => {
-    const targets = ports.filter((p) => UDP_PAYLOADS[p] !== undefined)
+    const targets = [...new Set(ports)]
     if (targets.length === 0) {
       resolve({ open: [], closed: [], filtered: [] })
       return
@@ -427,6 +431,12 @@ function probeUdpPorts(
     const startOne = (): void => {
       while (active < limit && next < targets.length) {
         const port = targets[next++]
+        if (UDP_PAYLOADS[port] === undefined) {
+          filtered.push(port)
+          finished++
+          maybeDone()
+          continue
+        }
         active++
         const sock = dgram.createSocket('udp4')
         sockets.add(sock)
@@ -746,11 +756,9 @@ async function arpFreshLookup(ip: string): Promise<string | null> {
     return m ? m[1].toLowerCase() : null
   }
   if (process.platform === 'darwin') {
-    // macOS `arp -n` exposes no state; entries are short-lived, so presence is
-    // a reasonable liveness signal.
-    const out = await runCmd('arp', ['-n', ip], 3000)
-    const m = /(?:at\s+)?([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})/.exec(out)
-    return m ? m[1] : null
+    // macOS `arp -n` exposes no freshness state; a stale entry must not turn
+    // an unreachable host into an online result.
+    return null
   }
   return null
 }
@@ -883,6 +891,13 @@ export class ScanManager extends EventEmitter {
    * Settings screen's "clear all data and settings" action).
    */
   reset(): void {
+    this.cancelled = true
+    this.abort.abort()
+    this.paused = false
+    const r = this.resumeGate
+    this.resumeGate = null
+    this.pauseGate = null
+    r?.()
     this.status = 'idle'
     this.hosts = []
     this.summary = null
@@ -947,8 +962,23 @@ export class ScanManager extends EventEmitter {
   }
 
   async start(options: ScanOptions): Promise<void> {
-    if (this.status === 'running') return
-    this.options = options
+    if (this.status === 'running' || this.status === 'paused') return
+    const raw = options && typeof options === 'object' ? options : ({} as ScanOptions)
+    this.options = {
+      ...raw,
+      target: typeof raw.target === 'string' ? raw.target.trim() : '',
+      concurrency: Math.min(256, Math.max(1, Math.trunc(Number(raw.concurrency) || 1))),
+      timeoutMs: Math.min(10000, Math.max(50, Math.trunc(Number(raw.timeoutMs) || 500))),
+      retries: Math.min(10, Math.max(0, Math.trunc(Number(raw.retries) || 0))),
+      tcpPorts: (raw.tcpPorts ?? []).filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535).slice(0, 1024),
+      udpPorts: (raw.udpPorts ?? []).filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535).slice(0, 1024),
+      methods: {
+        icmp: Boolean(raw.methods?.icmp),
+        tcp: Boolean(raw.methods?.tcp),
+        arp: Boolean(raw.methods?.arp),
+        udp: Boolean(raw.methods?.udp)
+      }
+    }
     this.hosts = []
     this.summary = null
     this.doneCount = 0
@@ -1214,7 +1244,7 @@ export class ScanManager extends EventEmitter {
     if (this.status === 'running' || this.status === 'paused') return
     const protocol = options.protocol ?? 'tcp'
     const onlineByIp = new Map(this.hosts.filter((h) => h.status === 'online').map((h) => [h.ip, h]))
-    const ips = options.ips.filter((ip) => onlineByIp.has(ip))
+    const ips = [...new Set(options.ips)].filter((ip) => onlineByIp.has(ip)).slice(0, 65536)
     const ports = [...new Set(options.ports)]
       .filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535)
       .sort((a, b) => a - b)
