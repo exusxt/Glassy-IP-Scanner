@@ -5,6 +5,16 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.0.0] - 2026-12-05
+
+### Stable release
+
+- First stable release of Glassy IP Scanner, covering the complete core scanner, device intelligence, network management, monitoring, scan history, network map and backup/restore workflows documented in the project roadmap
+- Desktop builds now ship through the established updater-ready GitHub release pipeline for Windows, macOS and Linux
+- UDP discovery and UDP port scanning are included, with protocol-aware probes for DNS, NTP, NetBIOS, SNMP, SSDP and mDNS
+- SNMP v2c switch MAC-table discovery is included for network-map topology
+- The interactive GitHub Pages demo remains available as a no-install preview of the desktop application
+
 ## [v0.6.0] - 2026-08-14
 
 ### Added
