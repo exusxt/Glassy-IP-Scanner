@@ -54,7 +54,7 @@ jobs:
 
       - name: Install Linux packaging tools
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm pacman-package-manager
 
       - name: Create/update GitHub release (tag builds only)
         if: startsWith(github.ref, 'refs/tags/v')

@@ -5,6 +5,13 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.0.1] - 2026-12-05
+
+### Fixed
+
+- Linux release builds now install the native RPM and pacman packaging tools required by electron-builder
+- Restores complete Linux release output, including RPM and pacman packages where available
+
 ## [v2.0.0] - 2026-12-05
 
 ### Overhauled
