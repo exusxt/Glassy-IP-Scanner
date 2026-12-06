@@ -148,3 +148,20 @@ jobs:
             dist/*.deb
             dist/*.blockmap
             dist/latest*.yml
+      # Fail the job when a platform produced no installer at all, so a broken
+      # packaging config cannot leave a half-populated release behind.
+      - name: Verify installers were produced
+        shell: bash
+        run: |
+          shopt -s nullglob
+          case "${{ matrix.os }}" in
+            windows-latest) files=(dist/*.exe) ;;
+            macos-latest) files=(dist/*.dmg dist/*-mac.zip) ;;
+            *) files=(dist/*.AppImage dist/*.deb) ;;
+          esac
+          echo "installers: ${#files[@]}"
+          for f in "${files[@]}"; do echo "  $f"; done
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No installers were produced for ${{ matrix.os }}"
+            exit 1
+          fi

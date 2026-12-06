@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Linux release packaging**: the release workflow failed after v3.0.0's tag because electron-builder's bundled fpm cannot build RPM packages on GitHub's Ubuntu runners, which failed the Ubuntu job and skipped its artifact upload. Linux releases now build AppImage and DEB only (as in v2.0.x), and every platform job verifies that it produced at least one installer before finishing.
 - **Scan controls and live progress**: the desktop UI now switches to the running state as soon as a scan starts, so the Scanning badge, progress bar, Pause/Resume and Cancel actions are actually reachable. The engine now reports `paused` (previously it kept reporting `running`), a cancelled scan keeps a summary of the work it did instead of showing the previous scan's numbers, and cancelling no longer records history or marks devices offline.
 - **Stale results**: starting a new scan clears the previous hosts, summary and progress, so results from a different target no longer linger or accumulate.
 - **Device profiles everywhere**: names, notes, tags, favourites, manual device types and topology bindings now use one canonical key (uppercase separator-free MAC, else IP) in the scanner, map, overview, history and monitoring ledger. Old raw/lowercase keys are migrated on load.

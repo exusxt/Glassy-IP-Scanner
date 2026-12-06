@@ -38,20 +38,16 @@ linux:
   icon: build/icon.png
   desktop:
     Name: Glassy IP Scanner
+  # Only AppImage and DEB: electron-builder's bundled fpm fails when building
+  # RPM packages on GitHub's Ubuntu runners
+  # (ERR_ELECTRON_BUILDER_CANNOT_EXECUTE), which failed the whole release job
+  # in v3.0.0. AppImage + DEB cover the same install scenarios.
   target:
     - target: AppImage
       arch:
         - x64
         - arm64
     - target: deb
-      arch:
-        - x64
-        - arm64
-    - target: rpm
-      arch:
-        - x64
-        - arm64
-    - target: pacman
       arch:
         - x64
         - arm64
