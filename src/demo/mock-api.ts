@@ -8,9 +8,13 @@
  */
 
 import type {
+  AppSettings,
   DataBackupCounts,
+  DataRestoreResult,
   DeviceProfile,
+  DeviceProfiles,
   ExportFormat,
+  HistoryEntry,
   HostResult,
   KnownDevice,
   MapRestoreResult,
@@ -21,9 +25,12 @@ import type {
   ScanState,
   ScanStatus,
   ScanSummary,
+  SwitchTable,
   TopologyData,
   UpdateState
 } from '../shared/types'
+import { DEFAULT_APP_SETTINGS } from '../shared/defaults'
+import { buildResultsReport } from '../shared/report'
 import {
   ARP_TABLE,
   DEVICES,
@@ -48,7 +55,7 @@ type MaximizeListener = (maximized: boolean) => void
 // Mutable demo stores
 // ---------------------------------------------------------------------------
 
-let settings = { autoUpdate: false, skipUpdateVersion: null as string | null }
+let settings: AppSettings = { ...DEFAULT_APP_SETTINGS }
 let profiles = initialProfiles()
 let ledger = initialLedger()
 let events = initialMonitorEvents()
@@ -65,7 +72,7 @@ interface ScannerStore {
 let scanner: ScannerStore = { status: 'idle', summary: null, hosts: [] }
 
 function resetStores(): void {
-  settings = { autoUpdate: false, skipUpdateVersion: null }
+  settings = { ...DEFAULT_APP_SETTINGS }
   profiles = initialProfiles()
   ledger = initialLedger()
   events = initialMonitorEvents()
@@ -263,6 +270,7 @@ async function startScan(options: ScanOptions): Promise<ScanState> {
   scanner.hosts = []
   scanner.summary = null
   scanner.status = 'running'
+  emitScan({ type: 'started', target: options.target })
 
   const online = shuffle(initialHosts().filter((h) => h.status === 'online'))
   const offline = initialHosts().filter((h) => h.status === 'offline')
@@ -327,6 +335,39 @@ async function runPortScan(options: PortScanOptions): Promise<void> {
     const updated = scanner.hosts.find((h) => h.ip === ip)
     if (updated) emitScan({ type: 'host', host: updated })
   }
+
+  // Persist a history snapshot (mirrors the desktop main process) so the
+  // History screen can diff open-port changes.
+  if (ips.length > 0) {
+    const finishedAt = new Date().toISOString()
+    const portLabel =
+      options.ports.length <= 10
+        ? options.ports.join(', ')
+        : `${options.ports.slice(0, 10).join(', ')} +${options.ports.length - 10}`
+    history = [
+      ...history.slice(-49),
+      {
+        id: `demo-port-${Date.now()}`,
+        target: `Port scan · ${options.protocol.toUpperCase()} · ${portLabel}`,
+        startedAt: new Date(Date.now() - 1).toISOString(),
+        finishedAt,
+        durationMs: 1,
+        total: ips.length,
+        online: ips.length,
+        devices: scanner.hosts
+          .filter((h) => h.status === 'online')
+          .map((h) => ({
+            key: deviceKeyOf(h),
+            ip: h.ip,
+            mac: h.mac,
+            hostname: h.hostname,
+            vendor: h.vendor,
+            deviceType: h.deviceType,
+            openPorts: [...h.openPorts]
+          }))
+      }
+    ]
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -360,32 +401,137 @@ function downloadText(name: string, mime: string, text: string): string {
   return `Downloads/${name}`
 }
 
-function csvField(v: string | number | null): string {
-  const s = String(v ?? '')
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+// ---------------------------------------------------------------------------
+// Backup restore in the browser (native dialogs are unavailable)
+// ---------------------------------------------------------------------------
+
+interface PickedJson {
+  name: string
+  /** Parsed JSON, or null when the file was not valid JSON. */
+  data: unknown
 }
 
-export function buildResultsCsv(hosts: HostResult[]): string {
-  const header = ['ip', 'status', 'hostname', 'mac', 'vendor', 'latencyMs', 'deviceType', 'openPorts', 'udpOpenPorts', 'udpFilteredPorts', 'firstSeen', 'lastSeen']
-  const rows = hosts.map((h) =>
-    [
-      h.ip,
-      h.status,
-      h.hostname,
-      h.mac,
-      h.vendor,
-      h.latencyMs,
-      h.deviceType,
-      h.openPorts.join(';'),
-      h.udpOpenPorts.join(';'),
-      h.udpFilteredPorts.join(';'),
-      h.firstSeen,
-      h.lastSeen
-    ]
-      .map(csvField)
-      .join(',')
+/** Opens a browser file picker for a .json backup; null means cancelled. */
+function pickJsonFile(): Promise<PickedJson | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'application/json,.json'
+    input.style.display = 'none'
+    let settled = false
+    const finish = (value: PickedJson | null): void => {
+      if (settled) return
+      settled = true
+      input.remove()
+      resolve(value)
+    }
+    input.addEventListener('cancel', () => finish(null))
+    input.addEventListener('change', () => {
+      const file = input.files?.[0]
+      if (!file) {
+        finish(null)
+        return
+      }
+      void file
+        .text()
+        .then((text) => {
+          try {
+            finish({ name: file.name, data: JSON.parse(text) as unknown })
+          } catch {
+            finish({ name: file.name, data: null })
+          }
+        })
+        .catch(() => finish({ name: file.name, data: null }))
+    })
+    document.body.appendChild(input)
+    input.click()
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseProfiles(value: unknown): DeviceProfiles | null {
+  if (!isRecord(value)) return null
+  const out: DeviceProfiles = {}
+  for (const [key, profile] of Object.entries(value)) {
+    if (!key || !isRecord(profile)) continue
+    out[key] = profile as unknown as DeviceProfile
+  }
+  return out
+}
+
+function parseTopology(value: unknown): TopologyData | null {
+  if (!isRecord(value)) return null
+  const bindings: Record<string, string> = {}
+  if (isRecord(value.bindings)) {
+    for (const [key, ip] of Object.entries(value.bindings)) {
+      if (typeof ip === 'string') bindings[key] = ip
+    }
+  }
+  const switchTables: Record<string, SwitchTable> = {}
+  if (isRecord(value.switchTables)) {
+    for (const [ip, table] of Object.entries(value.switchTables)) {
+      if (isRecord(table) && typeof table.ip === 'string' && Array.isArray(table.macs)) {
+        switchTables[ip] = table as unknown as SwitchTable
+      }
+    }
+  }
+  return { bindings, switchTables }
+}
+
+/** Accepts either the desktop's keyed ledger object or the demo's array form. */
+function parseLedger(value: unknown): KnownDevice[] {
+  const list = Array.isArray(value)
+    ? value
+    : isRecord(value)
+      ? Object.values(value)
+      : []
+  return list.filter(
+    (item): item is KnownDevice =>
+      isRecord(item) && typeof item.key === 'string' && typeof item.ip === 'string'
   )
-  return [header.join(','), ...rows].join('\n')
+}
+
+function parseHistory(value: unknown): HistoryEntry[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item): item is HistoryEntry =>
+      isRecord(item) &&
+      typeof item.id === 'string' &&
+      typeof item.finishedAt === 'string' &&
+      Array.isArray(item.devices)
+  )
+}
+
+function parseDemoSettings(value: unknown): AppSettings {
+  if (!isRecord(value)) return { ...DEFAULT_APP_SETTINGS }
+  const interval = Number(value.monitorIntervalMinutes)
+  return {
+    ...DEFAULT_APP_SETTINGS,
+    autoUpdate: value.autoUpdate === true,
+    skipUpdateVersion: typeof value.skipUpdateVersion === 'string' ? value.skipUpdateVersion : null,
+    monitorEnabled: value.monitorEnabled === true,
+    monitorTarget: typeof value.monitorTarget === 'string' ? value.monitorTarget : '',
+    monitorIntervalMinutes: Number.isFinite(interval) ? Math.min(1440, Math.max(0, Math.round(interval))) : 30,
+    notificationsEnabled: value.notificationsEnabled === true,
+    webhookUrl: typeof value.webhookUrl === 'string' && value.webhookUrl ? value.webhookUrl : null
+  }
+}
+
+function restoreError(name: string, message: string): MapRestoreResult {
+  return {
+    ok: false,
+    cancelled: false,
+    path: name,
+    error: message,
+    devices: { ...profiles },
+    bindings: { ...topology.bindings },
+    switchTables: { ...topology.switchTables },
+    devicesCount: Object.keys(profiles).length,
+    bindingsCount: Object.keys(topology.bindings).length
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -488,18 +634,85 @@ export const mockApi: Window['api'] = {
     return { ok: true, path, devicesCount: Object.keys(profiles).length, bindingsCount: Object.keys(topology.bindings).length }
   },
   restoreMapSettings: async () => {
-    const empty: MapRestoreResult = { ok: false, cancelled: true, path: null, devices: {}, bindings: {}, switchTables: {}, devicesCount: 0, bindingsCount: 0 }
-    return empty
+    const cancelled: MapRestoreResult = { ok: false, cancelled: true, path: null, devices: {}, bindings: {}, switchTables: {}, devicesCount: 0, bindingsCount: 0 }
+    const picked = await pickJsonFile()
+    if (!picked) return cancelled
+    if (picked.data === null || !isRecord(picked.data)) {
+      return restoreError(picked.name, 'The selected file is not valid JSON.')
+    }
+    const nextProfiles = parseProfiles(picked.data.devices)
+    const nextTopology = parseTopology(picked.data.topology)
+    if (!nextProfiles || !nextTopology) {
+      return restoreError(picked.name, 'This file has no device profiles or topology data.')
+    }
+    profiles = nextProfiles
+    topology = nextTopology
+    pushTopology({ ...topology })
+    return {
+      ok: true,
+      path: picked.name,
+      devices: { ...profiles },
+      bindings: { ...topology.bindings },
+      switchTables: { ...topology.switchTables },
+      devicesCount: Object.keys(profiles).length,
+      bindingsCount: Object.keys(topology.bindings).length
+    }
   },
 
   // Full data backup / restore.
   backupAllData: async () => {
     const counts = countStores()
-    const payload = { app: 'Glassy IP Scanner', version: 2, savedAt: new Date().toISOString(), settings, devices: profiles, topology, ledger, monitorEvents: events, history }
+    const payload = {
+      app: 'Glassy IP Scanner',
+      version: 2,
+      savedAt: new Date().toISOString(),
+      settings,
+      devices: profiles,
+      topology: { bindings: topology.bindings, switchTables: topology.switchTables },
+      ledger: Object.fromEntries(ledger.map((device) => [device.key, device])),
+      history
+    }
     const path = downloadText('glassy-ip-scanner-backup.json', 'application/json', JSON.stringify(payload, null, 2))
     return { ok: true, path, counts }
   },
-  restoreAllData: async () => ({ ok: false, cancelled: true, path: null }),
+  restoreAllData: async (): Promise<DataRestoreResult> => {
+    const picked = await pickJsonFile()
+    if (!picked) return { ok: false, cancelled: true, path: null }
+    const data = picked.data
+    if (data === null || !isRecord(data)) {
+      return { ok: false, path: picked.name, error: 'The selected file is not valid JSON.' }
+    }
+    if (data.app !== 'Glassy IP Scanner' || (data.version !== 1 && data.version !== 2)) {
+      return { ok: false, path: picked.name, error: 'This file is not a Glassy IP Scanner data backup.' }
+    }
+    const nextProfiles = parseProfiles(data.devices)
+    const nextTopology = parseTopology(data.topology)
+    if (!nextProfiles || !nextTopology) {
+      return { ok: false, path: picked.name, error: 'The backup is missing device or topology data.' }
+    }
+    const isFull = data.version === 2
+    profiles = nextProfiles
+    topology = nextTopology
+    if (isFull) {
+      settings = parseDemoSettings(data.settings)
+      ledger = parseLedger(data.ledger)
+      history = parseHistory(data.history)
+      events = []
+      eventId = 1
+      pushUpdate({ autoUpdate: settings.autoUpdate })
+    }
+    pushTopology({ ...topology })
+    return {
+      ok: true,
+      path: picked.name,
+      settings: isFull ? { ...settings } : undefined,
+      devices: { ...profiles },
+      topology: { bindings: { ...topology.bindings }, switchTables: { ...topology.switchTables } },
+      knownDevices: isFull ? [...ledger] : undefined,
+      monitorEvents: isFull ? [] : undefined,
+      counts: countStores()
+    }
+  },
 
   clearAllData: async () => {
     const counts = countStores()
@@ -511,12 +724,20 @@ export const mockApi: Window['api'] = {
   // Scan-results export.
   exportScanResults: async (hosts: HostResult[], format: ExportFormat) => {
     if (hosts.length === 0) return { ok: false, error: 'Nothing to export yet.', path: null }
-    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
-    if (format === 'csv') {
-      const path = downloadText(`glassy-scan-${stamp}.csv`, 'text/csv', buildResultsCsv(hosts))
-      return { ok: true, path, count: hosts.length }
+    const meta: Record<ExportFormat, { extension: string; mime: string }> = {
+      csv: { extension: 'csv', mime: 'text/csv' },
+      json: { extension: 'json', mime: 'application/json' },
+      xml: { extension: 'xml', mime: 'application/xml' },
+      html: { extension: 'html', mime: 'text/html' },
+      md: { extension: 'md', mime: 'text/markdown' }
     }
-    const path = downloadText(`glassy-scan-${stamp}.json`, 'application/json', JSON.stringify(hosts, null, 2))
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
+    const selected = meta[format]
+    const path = downloadText(
+      `glassy-scan-${stamp}.${selected.extension}`,
+      selected.mime,
+      buildResultsReport(format, hosts)
+    )
     return { ok: true, path, count: hosts.length }
   },
 

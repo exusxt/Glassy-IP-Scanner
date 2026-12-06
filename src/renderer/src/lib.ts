@@ -4,18 +4,62 @@
  */
 
 import type { DeviceTypeId } from '../../shared/types'
+import { canonicalDeviceKey, canonicalMac } from '../../shared/device-key'
 
 /** Normalizes a MAC to uppercase, separator-free form (aa:bb:… → AABBCCDDEEFF). */
 export function normalizeMac(mac: string): string {
-  return mac.replace(/[^0-9a-fA-F]/g, '').toUpperCase()
+  return canonicalMac(mac) ?? mac.replace(/[^0-9a-fA-F]/g, '').toUpperCase()
 }
 
 /**
- * Stable identity for a host in topology bindings: the normalized MAC when
- * known, otherwise the IP (same convention as device profiles).
+ * Stable identity for a host in topology bindings: the canonical MAC when
+ * known, otherwise the IP. Used for device profiles everywhere in the UI.
  */
 export function deviceKey(mac: string | null, ip: string): string {
-  return mac ? normalizeMac(mac) : ip
+  return canonicalDeviceKey(mac, ip)
+}
+
+/** Convenience overload for code that holds a host object. */
+export function hostKey(host: { mac: string | null; ip: string }): string {
+  return canonicalDeviceKey(host.mac, host.ip)
+}
+
+/**
+ * Addresses a target expands to, mirroring the main-process rules (CIDR, one
+ * host, short/long range). Returns null when the target is not valid IPv4.
+ * Used to block absurd targets before the scan starts.
+ */
+export function countTargetHosts(target: string): number | null {
+  const t = target.trim()
+  const octet = '(25[0-5]|2[0-4]\\d|1?\\d?\\d)'
+  const ip = new RegExp(`^(?:${octet}\\.){3}${octet}$`)
+  const toInt = (v: string): number => v.split('.').reduce((acc, part) => (acc << 8) + Number(part), 0) >>> 0
+
+  if (t.includes('/')) {
+    const [net, prefixText] = t.split('/')
+    const prefix = Number(prefixText)
+    if (!ip.test(net) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null
+    const size = 2 ** (32 - prefix)
+    return prefix >= 31 ? size : Math.max(0, size - 2)
+  }
+  if (t.includes('-')) {
+    const [a, b] = t.split('-').map((part) => part.trim())
+    if (!ip.test(a)) return null
+    let end: string
+    if (ip.test(b)) {
+      end = b
+    } else if (/^\d{1,3}$/.test(b)) {
+      const parts = a.split('.')
+      end = `${parts[0]}.${parts[1]}.${parts[2]}.${b}`
+    } else {
+      return null
+    }
+    if (!ip.test(end)) return null
+    const startInt = toInt(a)
+    const endInt = toInt(end)
+    return startInt > endInt ? 0 : endInt - startInt + 1
+  }
+  return ip.test(t) ? 1 : null
 }
 
 /** Human-readable labels for each device type classification. */

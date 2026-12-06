@@ -1,64 +1,23 @@
 /**
  * Scan-results export. Takes the current HostResult[] from the renderer and
- * writes it to a user-chosen file in either CSV (a flat table, one row per
- * device) or JSON (the raw result objects plus metadata). Runs in the main
- * process so the save dialog and file write stay out of the renderer.
+ * writes it to a user-chosen file in CSV, JSON, XML, HTML or Markdown. Runs in
+ * the main process so the save dialog and file write stay out of the renderer.
+ * The serialization itself lives in src/shared/report.ts so the browser demo
+ * produces the same bytes.
  */
 
 import { dialog, type BrowserWindow } from 'electron'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ExportFormat, ExportResult, HostResult } from '../shared/types'
+import { buildResultsReport } from '../shared/report'
 
-const EXPORT_APP = 'Glassy IP Scanner'
-
-/** Quotes a CSV cell when it contains a comma, quote or newline; "" escapes quotes. */
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? '' : String(value)
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
-  return s
-}
-
-/** Serializes hosts to a CSV table with one row per device. */
-function toCsv(hosts: HostResult[]): string {
-  const header = [
-    'ip',
-    'status',
-    'hostname',
-    'mac',
-    'vendor',
-    'deviceType',
-    'latencyMs',
-    'via',
-    'openPorts',
-    'udpOpenPorts',
-    'udpFilteredPorts',
-    'gateway',
-    'firstSeen',
-    'lastSeen'
-  ]
-  const lines = [header.map(escapeCsvCell).join(',')]
-  for (const h of hosts) {
-    lines.push(
-      [
-        escapeCsvCell(h.ip),
-        escapeCsvCell(h.status),
-        escapeCsvCell(h.hostname),
-        escapeCsvCell(h.mac),
-        escapeCsvCell(h.vendor),
-        escapeCsvCell(h.deviceType),
-        escapeCsvCell(h.latencyMs),
-        escapeCsvCell((h.via ?? []).join(' ')),
-        escapeCsvCell(h.openPorts.join(' ')),
-        escapeCsvCell(h.udpOpenPorts.join(' ')),
-        escapeCsvCell(h.udpFilteredPorts.join(' ')),
-        escapeCsvCell(h.isGateway ? 'yes' : 'no'),
-        escapeCsvCell(h.firstSeen),
-        escapeCsvCell(h.lastSeen)
-      ].join(',')
-    )
-  }
-  return lines.join('\r\n')
+const FORMAT_META: Record<ExportFormat, { extension: string; title: string; filter: string }> = {
+  csv: { extension: 'csv', title: 'CSV spreadsheet', filter: 'CSV spreadsheet' },
+  json: { extension: 'json', title: 'JSON data', filter: 'JSON data' },
+  xml: { extension: 'xml', title: 'XML data', filter: 'XML data' },
+  html: { extension: 'html', title: 'HTML report', filter: 'HTML report' },
+  md: { extension: 'md', title: 'Markdown report', filter: 'Markdown document' }
 }
 
 /**
@@ -70,39 +29,19 @@ export async function exportScanResults(
   hosts: HostResult[],
   format: ExportFormat
 ): Promise<ExportResult> {
-  const extension = format === 'csv' ? 'csv' : 'json'
+  const meta = FORMAT_META[format]
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)
   const options: Electron.SaveDialogOptions = {
-    title: format === 'csv' ? 'Export scan results as CSV' : 'Export scan results as JSON',
-    defaultPath: `glassy-scan-${stamp}.${extension}`,
-    filters: [
-      {
-        name: format === 'csv' ? 'CSV spreadsheet' : 'JSON data',
-        extensions: [extension]
-      }
-    ]
+    title: `Export scan results as ${meta.title}`,
+    defaultPath: `glassy-scan-${stamp}.${meta.extension}`,
+    filters: [{ name: meta.filter, extensions: [meta.extension] }]
   }
   const res = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
   if (res.canceled || !res.filePath) return { ok: false, cancelled: true, path: null }
 
-  let content: string
-  if (format === 'csv') {
-    content = toCsv(hosts)
-  } else {
-    content = JSON.stringify(
-      {
-        app: EXPORT_APP,
-        exportedAt: new Date().toISOString(),
-        count: hosts.length,
-        hosts
-      },
-      null,
-      2
-    )
-  }
   try {
     mkdirSync(dirname(res.filePath), { recursive: true })
-    writeFileSync(res.filePath, content, 'utf8')
+    writeFileSync(res.filePath, buildResultsReport(format, hosts), 'utf8')
     return { ok: true, path: res.filePath, count: hosts.length }
   } catch (err) {
     return {

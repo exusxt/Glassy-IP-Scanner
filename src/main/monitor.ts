@@ -9,6 +9,7 @@ import { app } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { HostResult, KnownDevice, MonitorEvent, ScanSummary } from '../shared/types'
+import { canonicalDeviceKey, canonicalStoredKey } from '../shared/device-key'
 import { expandTarget } from './scanner'
 
 const MAX_EVENTS = 100
@@ -27,7 +28,13 @@ function loadLedger(): Map<string, KnownDevice> {
   try {
     const parsed = JSON.parse(readFileSync(ledgerPath(), 'utf8')) as Record<string, KnownDevice>
     for (const [key, value] of Object.entries(parsed)) {
-      if (value && typeof value === 'object') ledger.set(key, value)
+      if (!value || typeof value !== 'object') continue
+      const canonical = canonicalStoredKey(key) || canonicalStoredKey(value.key)
+      if (!canonical) continue
+      value.key = canonical
+      // Keep the most recently seen record when two legacy spellings collide.
+      const previous = ledger.get(canonical)
+      if (!previous || (value.lastSeen ?? '') > (previous.lastSeen ?? '')) ledger.set(canonical, value)
     }
   } catch {
     // First run (or corrupt file): start with an empty ledger.
@@ -47,9 +54,9 @@ function persistLedger(): void {
   }
 }
 
-/** Stable per-device identity: MAC when known, otherwise the IP. */
+/** Stable per-device identity: canonical MAC when known, otherwise the IP. */
 function deviceKey(host: HostResult): string {
-  return (host.mac ?? host.ip).toLowerCase()
+  return canonicalDeviceKey(host.mac, host.ip)
 }
 
 function pushEvent(type: MonitorEvent['type'], device: KnownDevice, at: string): MonitorEvent {
@@ -115,9 +122,11 @@ export function recordScan(summary: ScanSummary, hosts: HostResult[]): MonitorEv
   }
   const out: MonitorEvent[] = []
   const at = new Date().toISOString()
+  let changed = false
 
   for (const [key, host] of onlineByKey) {
     const known = table.get(key)
+    changed = true
     if (!known) {
       const device: KnownDevice = {
         key,
@@ -150,10 +159,13 @@ export function recordScan(summary: ScanSummary, hosts: HostResult[]): MonitorEv
     if (!scannedIps.has(device.ip)) continue
     if (onlineByKey.has(device.key)) continue
     device.lastState = 'offline'
+    changed = true
     out.push(pushEvent('offline', { ...device }, at))
   }
 
-  if (out.length > 0) persistLedger()
+  // Persist even when no alert fired: lastSeen/IP/hostname updates must not be
+  // lost just because every device was already known and online.
+  if (changed || out.length > 0) persistLedger()
   return out
 }
 

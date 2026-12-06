@@ -10,7 +10,7 @@ Built with simplicity and performance in mind, Glassy IP Scanner makes network d
 
 **[▶ Open the interactive demo](https://exusxt.github.io/Glassy-IP-Scanner/demo/)** — the real application UI running against a simulated home network, no installation required. It is also embedded right on the [project homepage](https://exusxt.github.io/Glassy-IP-Scanner/).
 
-Run a discovery scan and watch devices appear in real time, run TCP/UDP port scans, explore the switch-aware network map, compare scan history, rename and tag devices, flip through all 14 themes — everything works exactly like in the desktop app. The demo network is entirely fictional; nothing is ever scanned or sent anywhere.
+Run a discovery scan and watch devices appear in real time, run TCP/UDP port scans, explore the switch-aware network map, compare scan history, rename and tag devices, export CSV/JSON/XML/HTML/Markdown reports, restore backups and flip through all 14 themes. The demo network is entirely fictional; nothing is ever scanned or sent anywhere.
 
 ## ✨ Features
 
@@ -143,21 +143,21 @@ Visualize discovered devices instead of displaying only a table.
 
 Turn Glassy IP Scanner into a lightweight network monitoring tool.
 
-* ❌ Continuous scanning
+* ✅ Continuous scanning (repeated background scans on a schedule)
 * ✅ Device online/offline detection (per-scan reconciliation)
 * ✅ New-device notifications
 * ✅ Device disappearance alerts
 * ✅ Offline persistence (previously-detected devices keep showing up marked offline when they don't answer a scan)
-* ❌ Configurable scan intervals
+* ✅ Configurable scan intervals (5 minutes to once a day)
 * 🟡 Availability history (first/last-seen ledger; per-scan snapshots in scan history)
 * ❌ Response-time history
 
 Optional integrations:
 
-* ❌ Desktop notifications
-* ❌ Webhooks
-* ❌ Discord
-* ❌ Slack
+* ✅ Desktop notifications (opt-in, shown while the window is in the background)
+* ✅ Webhooks (generic JSON POST)
+* ✅ Discord
+* ✅ Slack
 * ❌ Email
 
 ### 📜 Scan History
@@ -182,19 +182,19 @@ Supported formats:
 
 * ✅ Network map as PNG (1024 / 2048 / 4096 px)
 * ✅ Network map as SVG (vector)
-* ❌ CSV
-* ❌ JSON (scan results)
-* ❌ XML
-* ❌ HTML
-* ❌ Markdown
-* ❌ PDF reports
+* ✅ CSV (scan results)
+* ✅ JSON (scan results)
+* ✅ XML (scan results)
+* ✅ HTML (standalone, print-ready report)
+* ✅ Markdown (scan results)
+* ❌ PDF reports (the HTML report can be printed to PDF)
 
 Allow users to export:
 
 * ✅ Network map (current topology)
-* ❌ Complete scan results
+* ✅ Complete scan results
 * ❌ Selected devices
-* ❌ Port information
+* ✅ Port information
 * ❌ Device history
 * ❌ Network summaries
 
@@ -326,7 +326,7 @@ A polished interface can be one of Glassy's biggest advantages.
 ### Phase 4 — Advanced Networking
 
 * [ ] IPv6 support
-* [ ] UDP scanning
+* [x] UDP scanning
 * [~] SNMP discovery (switch MAC-table discovery over SNMPv2c for map topology)
 * [~] mDNS discovery (hostname resolution only)
 * [~] NetBIOS discovery (hostname resolution only)
@@ -336,12 +336,12 @@ A polished interface can be one of Glassy's biggest advantages.
 
 ### Phase 5 — Power User Features
 
-* [ ] Scheduled scans
+* [x] Scheduled scans (background monitoring with configurable intervals)
 * [ ] Advanced filtering
 * [ ] Custom scan profiles
 * [ ] API
-* [ ] Webhooks
-* [ ] Automation
+* [x] Webhooks (generic JSON, Slack and Discord formats)
+* [~] Automation (scheduled scans and webhook alerts; no rule builder)
 * [ ] CLI
 * [ ] Remote scanning
 * [ ] Multiple network profiles

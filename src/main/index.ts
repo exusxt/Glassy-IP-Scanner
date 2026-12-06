@@ -1,16 +1,30 @@
 // Electron main-process entry point: app lifecycle, the frameless window and
 // the IPC surface that exposes the Node scanning engine to the renderer.
 
-import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { DataBackupCounts, DeviceProfile, ExportFormat, ExportResult, HostResult, PortScanOptions, ScanEvent, ScanOptions, ScanState } from '../shared/types'
+import type {
+  DataBackupCounts,
+  DeviceProfile,
+  ExportFormat,
+  ExportResult,
+  HostResult,
+  MonitorEvent,
+  PortScanOptions,
+  ScanEvent,
+  ScanOptions,
+  ScanState,
+  ScanSummary
+} from '../shared/types'
 import { appVersion } from './app-version'
 import { exportScanResults } from './export'
 import { backupAllData, backupMapSettings, clearAllData, restoreAllData, restoreMapSettings } from './backup'
 import { getDevices, setDeviceProfile } from './devices'
 import { clearHistory, diffScans, getHistory, recordScan as recordScanHistory } from './history'
 import { getKnownDevices, getKnownHosts, getMonitorEvents, recordScan as recordScanMonitor } from './monitor'
+import { MonitorScheduler } from './monitor-scheduler'
+import { getSettings, setSettings } from './settings'
 import { listInterfaces, readArpTable, ScanManager } from './scanner'
 import {
   clearTopologyBindings,
@@ -25,6 +39,8 @@ let mainWindow: BrowserWindow | null = null
 
 /** Single scan manager shared across the app; serializes scans. */
 const scanManager = new ScanManager()
+/** Runs the optional background discovery schedule in Settings. */
+const monitorScheduler = new MonitorScheduler(scanManager)
 // After every scan, previously-detected devices inside the scanned range that
 // were not reachable come back as offline results from the monitoring ledger,
 // so the table and network map keep showing them with their saved metadata.
@@ -52,6 +68,79 @@ function windowIcon(): Electron.NativeImage | undefined {
     }
   }
   return undefined
+}
+
+/** Human label for alerts/notifications. */
+function alertLabel(ev: MonitorEvent): string {
+  return ev.device.hostname || ev.device.vendor || ev.device.ip
+}
+
+/** One-line description of a monitor alert. */
+function alertLine(ev: MonitorEvent): string {
+  const verb = ev.type === 'new' ? 'New device' : ev.type === 'online' ? 'Back online' : 'Offline'
+  return `${verb}: ${alertLabel(ev)} (${ev.device.ip})`
+}
+
+/**
+ * Desktop notification + optional webhook for scan changes. Notifications are
+ * only shown while the window is unfocused so a foreground manual scan does
+ * not duplicate the in-app alert feed. Webhooks always fire when configured.
+ */
+async function announceChanges(alerts: MonitorEvent[], summary: ScanSummary): Promise<void> {
+  if (alerts.length === 0) return
+  const settings = getSettings()
+
+  if (settings.notificationsEnabled && Notification.isSupported() && !mainWindow?.isFocused()) {
+    const counts = {
+      new: alerts.filter((a) => a.type === 'new').length,
+      online: alerts.filter((a) => a.type === 'online').length,
+      offline: alerts.filter((a) => a.type === 'offline').length
+    }
+    const parts = [
+      counts.new ? `${counts.new} new` : '',
+      counts.online ? `${counts.online} back online` : '',
+      counts.offline ? `${counts.offline} offline` : ''
+    ].filter(Boolean)
+    const body = `${parts.join(', ')} — ${alerts.slice(0, 3).map(alertLine).join('; ')}`.slice(0, 400)
+    const notification = new Notification({
+      title: 'Glassy IP Scanner — network changed',
+      body,
+      icon: windowIcon()
+    })
+    notification.on('click', () => {
+      mainWindow?.show()
+      mainWindow?.focus()
+    })
+    notification.show()
+  }
+
+  const url = settings.webhookUrl?.trim()
+  if (!url || !/^https?:\/\//i.test(url)) return
+  const text = `Glassy IP Scanner — ${alerts.length} change(s) on ${summary.target}: ${alerts
+    .slice(0, 8)
+    .map(alertLine)
+    .join('; ')}`.slice(0, 1900)
+  const payload = /discord(app)?\.com\/api\/webhooks/i.test(url)
+    ? { content: text }
+    : /hooks\.slack\.com/i.test(url)
+      ? { text }
+      : { app: 'Glassy IP Scanner', event: 'scan', summary, alerts }
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000)
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  } catch (err) {
+    mainWindow?.webContents.send('scan:event', {
+      type: 'log',
+      level: 'warn',
+      message: `Webhook failed: ${err instanceof Error ? err.message : String(err)}`
+    })
+  }
 }
 
 function createWindow(): void {
@@ -92,12 +181,14 @@ function registerIpc(): void {
   // monitoring ledger, pushing any new-device / online / offline alerts.
   scanManager.on('event', (ev: ScanEvent) => {
     mainWindow?.webContents.send('scan:event', ev)
-    if (ev.type === 'done') {
+    if (ev.type === 'done' && !ev.cancelled) {
       const state = scanManager.getState()
       recordScanHistory(ev.summary, state.hosts)
-      for (const alert of recordScanMonitor(ev.summary, state.hosts)) {
+      const alerts = recordScanMonitor(ev.summary, state.hosts)
+      for (const alert of alerts) {
         mainWindow?.webContents.send('monitor:event', alert)
       }
+      void announceChanges(alerts, ev.summary)
       void autoRefreshTopology(state.hosts)
     }
   })
@@ -125,7 +216,36 @@ function registerIpc(): void {
   })
   ipcMain.handle('scan:state', (): ScanState => scanManager.getState())
   ipcMain.handle('scan:ports', async (_e, options: PortScanOptions): Promise<void> => {
+    const startedMs = Date.now()
+    const before = new Map(
+      scanManager.getState().hosts.map((h) => [h.ip, JSON.stringify([h.openPorts, h.udpOpenPorts])])
+    )
     await scanManager.scanPorts(options)
+    const state = scanManager.getState()
+    const changed = state.hosts.some(
+      (h) => before.get(h.ip) !== JSON.stringify([h.openPorts, h.udpOpenPorts])
+    )
+    if (!changed) return
+    const online = state.hosts.filter((h) => h.status === 'online').length
+    if (online === 0) return
+    // Port scans are snapshots too: storing one lets the History screen diff
+    // open-service changes between two points in time.
+    const portLabel =
+      options.ports.length <= 10
+        ? options.ports.join(', ')
+        : `${options.ports.slice(0, 10).join(', ')} +${options.ports.length - 10}`
+    const finishedMs = Date.now()
+    recordScanHistory(
+      {
+        target: `Port scan · ${options.protocol.toUpperCase()} · ${portLabel}`,
+        startedAt: new Date(startedMs).toISOString(),
+        finishedAt: new Date(finishedMs).toISOString(),
+        durationMs: finishedMs - startedMs,
+        total: options.ips.length,
+        online
+      },
+      state.hosts
+    )
   })
 
   // Device profiles (names, notes, tags, favorites), keyed by MAC.
@@ -167,6 +287,7 @@ function registerIpc(): void {
   ipcMain.handle('data:restore', () => {
     const result = restoreAllData(mainWindow)
     syncUpdaterSettings()
+    monitorScheduler.reschedule()
     return result
   })
 
@@ -174,12 +295,25 @@ function registerIpc(): void {
   // the in-memory scan results, so a fresh install state is restored.
   ipcMain.handle('data:clear', (): DataBackupCounts => {
     const counts = clearAllData()
+    // reset() aborts any in-flight scan, so it cannot repopulate the stores
+    // (or record history) after the wipe.
     scanManager.reset()
     syncUpdaterSettings()
+    monitorScheduler.reschedule()
     return counts
   })
 
-  // Scan-results export (CSV / JSON via save dialog).
+  // Settings live here (rather than in the updater) so a change can also
+  // reschedule background monitoring.
+  ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('settings:set', (_e, patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> => {
+    const next = setSettings(patch)
+    syncUpdaterSettings()
+    monitorScheduler.reschedule()
+    return next
+  })
+
+  // Scan-results export (CSV / JSON / XML / HTML / Markdown via save dialog).
   ipcMain.handle('export:results', (_e, hosts: HostResult[], format: ExportFormat): Promise<ExportResult> =>
     exportScanResults(mainWindow, hosts, format)
   )
@@ -213,19 +347,37 @@ function registerIpc(): void {
   ipcMain.handle('win:close', () => mainWindow?.close())
 }
 
-app.whenReady().then(() => {
-  if (process.platform === 'win32') app.setAppUserModelId('com.glassy.ipscanner')
-  registerIpc()
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+// Two instances would clobber the same JSON stores in userData, so keep a
+// single instance and focus the existing window instead.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) {
+      createWindow()
+      return
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
   })
-})
+
+  app.whenReady().then(() => {
+    if (process.platform === 'win32') app.setAppUserModelId('com.glassy.ipscanner')
+    registerIpc()
+    createWindow()
+    monitorScheduler.reschedule()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('before-quit', () => {
+  monitorScheduler.stop()
   scanManager.cancel()
 })

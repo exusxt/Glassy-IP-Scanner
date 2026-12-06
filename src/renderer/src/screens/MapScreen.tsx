@@ -61,7 +61,7 @@ export function MapScreen({
   const profiles = useMemo(() => new Map(Object.entries(devices)), [devices])
 
   const displayName = (h: HostResult): string => {
-    const key = deviceKey(h.mac, h.ip).toLowerCase()
+    const key = deviceKey(h.mac, h.ip)
     return profiles.get(key)?.customName?.trim() || h.hostname || h.vendor || h.ip
   }
 
@@ -236,7 +236,7 @@ export function MapScreen({
                       <span>
                         PNG · {size}×{size}
                       </span>
-                      <span className="ml-auto text-[10px] text-glassy-muted">{(size / 1024).toFixed(0)} MB</span>
+                      <span className="ml-auto text-[10px] text-glassy-muted">{size} px</span>
                     </button>
                   ))}
                   <div className="my-1 h-px bg-glassy-border" />
@@ -417,7 +417,7 @@ export function MapScreen({
                   id="map-device-type"
                   value={selected.deviceType}
                   onChange={(e) =>
-                    onUpdateDevice(deviceKey(selected.mac, selected.ip).toLowerCase(), {
+                    onUpdateDevice(deviceKey(selected.mac, selected.ip), {
                       deviceType: (e.target.value || null) as DeviceProfile['deviceType']
                     })
                   }

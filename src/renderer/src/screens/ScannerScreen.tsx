@@ -12,7 +12,9 @@ import {
   ArrowUpDown,
   Ban,
   Download,
+  FileCode2,
   FileJson,
+  FileText,
   Pause,
   Play,
   Radar,
@@ -23,12 +25,18 @@ import {
   X,
   Zap
 } from 'lucide-react'
-import type { DeviceProfile, DeviceProfiles, DeviceTypeId, HostResult, NetworkInterface, PortScanProgress, ScanProgress, ScanStatus, ScanSummary } from '../../../shared/types'
+import type { DeviceProfile, DeviceProfiles, DeviceTypeId, ExportFormat, HostResult, NetworkInterface, PortScanProgress, ScanProgress, ScanState, ScanStatus, ScanSummary } from '../../../shared/types'
 import { DeviceTypeIcon } from '../components/DeviceTypeIcon'
 import { Badge, Button, Field, Input, Panel, ProgressBar, Select, Spinner } from '../components/ui'
-import { cn, DEVICE_TYPE_META, portServiceName } from '../lib'
+import { cn, countTargetHosts, DEVICE_TYPE_META, hostKey, portServiceName } from '../lib'
+import { MAX_TARGET_HOSTS } from '../../../shared/limits'
 
-const VALID_TARGET = /^(?:((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\/(?:[1-9]|[12]\d|3[0-2]))|((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:-((?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d))?$/
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)'
+const IPV4 = `(?:${OCTET}\\.){3}${OCTET}`
+/** Single IP, CIDR, full range or the engine-supported short range (…-40). */
+const VALID_TARGET = new RegExp(
+  `^(?:${IPV4}(?:/(?:[0-9]|[12][0-9]|3[0-2]))?|${IPV4}-${IPV4}|${IPV4}-(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$`
+)
 
 type SortKey = 'status' | 'device' | 'ip' | 'mac' | 'type' | 'ports' | 'latency'
 type SortDir = 'asc' | 'desc'
@@ -81,11 +89,6 @@ function expandPortRange(from: number, to: number): number[] {
 
 function parseTags(input: string): string[] {
   return [...new Set(input.split(',').map((t) => t.trim()).filter(Boolean))].slice(0, 10)
-}
-
-/** Stable per-device identity: MAC when known, otherwise the IP. */
-function deviceKey(host: HostResult): string {
-  return host.mac ?? host.ip
 }
 
 /** Detail dialog for editing a device's profile (name, notes, tags, favorite). */
@@ -242,7 +245,9 @@ export function ScannerScreen({
   onUpdateDevice,
   initialTarget,
   onTargetConsumed,
-  onStatusChange
+  onStatusChange,
+  onScanStarted,
+  onScanState
 }: {
   interfaces: NetworkInterface[]
   status: ScanStatus
@@ -254,6 +259,8 @@ export function ScannerScreen({
   initialTarget: string | null
   onTargetConsumed: () => void
   onStatusChange: (status: ScanStatus) => void
+  onScanStarted: () => void
+  onScanState: (state: ScanState) => void
 }): React.JSX.Element {
   const [target, setTarget] = useState('')
   const [concurrency, setConcurrency] = useState(50)
@@ -282,7 +289,8 @@ export function ScannerScreen({
   const [portProgress, setPortProgress] = useState<PortScanProgress | null>(null)
 
   const [detailKey, setDetailKey] = useState<string | null>(null)
-  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null)
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [scanError, setScanError] = useState<string | null>(null)
 
   useEffect(() => {
     if (initialTarget) {
@@ -299,7 +307,9 @@ export function ScannerScreen({
     return off
   }, [])
 
-  const targetValid = VALID_TARGET.test(target.trim())
+  const targetCount = countTargetHosts(target.trim())
+  const targetTooLarge = targetCount !== null && targetCount > MAX_TARGET_HOSTS
+  const targetValid = VALID_TARGET.test(target.trim()) && targetCount !== 0 && !targetTooLarge
   const scanning = status === 'running' || status === 'paused'
   const profiles = useMemo(() => new Map(Object.entries(devices)), [devices])
   const methodToggles = { icmp, tcp, arp, udp } as Record<'icmp' | 'tcp' | 'arp' | 'udp', boolean>
@@ -307,6 +317,9 @@ export function ScannerScreen({
   const doScan = async (): Promise<void> => {
     if (!targetValid || scanning) return
     setStarting(true)
+    setScanError(null)
+    onScanStarted()
+    onStatusChange('running')
     try {
       const state = await window.api.scan({
         target: target.trim(),
@@ -317,15 +330,18 @@ export function ScannerScreen({
         tcpPorts: tcp ? parsePorts(portsInput) : [],
         udpPorts: udp ? parsePorts(udpPortsInput) : []
       })
-      onStatusChange(state.status)
+      onScanState(state)
+    } catch (err) {
+      onStatusChange('finished')
+      setScanError(err instanceof Error ? err.message : 'The scan could not be started.')
     } finally {
       setStarting(false)
     }
   }
 
-  const control = async (fn: () => Promise<{ status: ScanStatus }>): Promise<void> => {
+  const control = async (fn: () => Promise<ScanState>): Promise<void> => {
     try {
-      onStatusChange((await fn()).status)
+      onScanState(await fn())
     } catch {
       // The main process may reject control calls while no scan is active.
     }
@@ -352,7 +368,7 @@ export function ScannerScreen({
 
   const onlineHosts = useMemo(() => hosts.filter((h) => h.status === 'online'), [hosts])
 
-  const exportResults = async (format: 'csv' | 'json'): Promise<void> => {
+  const exportResults = async (format: ExportFormat): Promise<void> => {
     if (hosts.length === 0 || exporting !== null) return
     setExporting(format)
     try {
@@ -370,7 +386,7 @@ export function ScannerScreen({
   }
 
   const displayName = (h: HostResult): string => {
-    const p = profiles.get(deviceKey(h))
+    const p = profiles.get(hostKey(h))
     return p?.customName?.trim() || h.hostname || h.vendor || h.ip
   }
 
@@ -379,7 +395,7 @@ export function ScannerScreen({
     return hosts.filter((h) => {
       if (filterStatus !== 'all' && h.status !== filterStatus) return false
       if (filterType !== 'all' && h.deviceType !== filterType) return false
-      const profile = profiles.get(deviceKey(h))
+      const profile = profiles.get(hostKey(h))
       if (favoritesOnly && !profile?.favorite) return false
       if (q) {
         const haystack = [h.ip, h.hostname, h.vendor, h.mac, profile?.customName, ...(profile?.tags ?? [])]
@@ -441,7 +457,7 @@ export function ScannerScreen({
   }
 
   const filtersActive = search.trim() !== '' || filterStatus !== 'all' || filterType !== 'all' || favoritesOnly
-  const detailHost = detailKey ? hosts.find((h) => deviceKey(h) === detailKey) : null
+  const detailHost = detailKey ? hosts.find((h) => hostKey(h) === detailKey) : null
   const rangeTooLarge = portPreset === 'custom' && (Math.max(1, Math.min(Math.max(rangeTo, rangeFrom), 65535)) - Math.min(Math.max(rangeFrom, 1), 65535) + 1) > 1024
 
   return (
@@ -468,7 +484,7 @@ export function ScannerScreen({
                 )}
               />
             </div>
-            <span className="text-[11px] text-glassy-muted">CIDR, single IP, or IP range. Quick pick:</span>
+            <span className="text-[11px] text-glassy-muted">CIDR, single IP, or IP range. Max {MAX_TARGET_HOSTS.toLocaleString()} addresses. Quick pick:</span>
             <div className="flex flex-wrap gap-1.5">
               {interfaces.slice(0, 4).map((iface) => (
                 <button
@@ -578,7 +594,16 @@ export function ScannerScreen({
             )}
           </div>
         </div>
+        {targetTooLarge ? (
+          <p className="text-[11px] text-glassy-bad">
+            Target expands to {targetCount?.toLocaleString()} addresses — the maximum is {MAX_TARGET_HOSTS.toLocaleString()}.
+          </p>
+        ) : null}
       </Panel>
+
+      {scanError ? (
+        <p className="rounded-lg border border-glassy-bad/40 bg-glassy-bad/10 px-3 py-2 text-xs text-glassy-bad">{scanError}</p>
+      ) : null}
 
       {scanning && progress ? (
         <Panel>
@@ -704,6 +729,36 @@ export function ScannerScreen({
                 {exporting === 'json' ? <Spinner className="h-3 w-3" /> : <FileJson className="h-3 w-3" />}
                 JSON
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void exportResults('xml')}
+                disabled={hosts.length === 0 || exporting !== null}
+                title="Export scan results as XML"
+              >
+                {exporting === 'xml' ? <Spinner className="h-3 w-3" /> : <FileCode2 className="h-3 w-3" />}
+                XML
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void exportResults('html')}
+                disabled={hosts.length === 0 || exporting !== null}
+                title="Export a print-ready HTML report"
+              >
+                {exporting === 'html' ? <Spinner className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
+                HTML
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void exportResults('md')}
+                disabled={hosts.length === 0 || exporting !== null}
+                title="Export scan results as Markdown"
+              >
+                {exporting === 'md' ? <Spinner className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
+                MD
+              </Button>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -798,7 +853,7 @@ export function ScannerScreen({
               </thead>
               <tbody className="divide-y divide-glassy-border">
                 {sortedHosts.map((host) => {
-                  const key = deviceKey(host)
+                  const key = hostKey(host)
                   const profile = profiles.get(key)
                   const favorite = profile?.favorite ?? false
                   return (
@@ -890,8 +945,8 @@ export function ScannerScreen({
       {detailHost ? (
         <DeviceDetailsModal
           host={detailHost}
-          profile={profiles.get(deviceKey(detailHost))}
-          onUpdate={(patch) => onUpdateDevice(deviceKey(detailHost), patch)}
+          profile={profiles.get(hostKey(detailHost))}
+          onUpdate={(patch) => onUpdateDevice(hostKey(detailHost), patch)}
           onClose={() => setDetailKey(null)}
         />
       ) : null}

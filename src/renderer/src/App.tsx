@@ -6,7 +6,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Shuffle } from 'lucide-react'
-import type { AppSettings, DeviceProfile, DeviceProfiles, HostResult, KnownDevice, MonitorEvent, NetworkInterface, ScanEvent, ScanProgress, ScanStatus, ScanSummary, TopologyData } from '../../shared/types'
+import type { AppSettings, DeviceProfile, DeviceProfiles, HostResult, KnownDevice, MonitorEvent, NetworkInterface, ScanEvent, ScanProgress, ScanState, ScanStatus, ScanSummary, TopologyData } from '../../shared/types'
+import { DEFAULT_APP_SETTINGS } from '../../shared/defaults'
 import { applyTheme, deviceKey, isGalleryTheme, THEMES, type ThemeId } from './lib'
 import { BACKGROUNDS } from './backgrounds'
 import { useUpdater } from './updater'
@@ -52,7 +53,7 @@ export default function App(): React.JSX.Element {
   const [progress, setProgress] = useState<ScanProgress | null>(null)
   const [summary, setSummary] = useState<ScanSummary | null>(null)
   const [logs, setLogs] = useState<ScanLogLine[]>([])
-  const [settings, setSettings] = useState<AppSettings>({ autoUpdate: false, skipUpdateVersion: null })
+  const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_APP_SETTINGS })
   const [devices, setDevices] = useState<DeviceProfiles>({})
   const [monitorEvents, setMonitorEvents] = useState<MonitorEvent[]>([])
   const [knownDevices, setKnownDevices] = useState<KnownDevice[]>([])
@@ -66,6 +67,27 @@ export default function App(): React.JSX.Element {
 
   const updateDevice = useCallback((key: string, patch: Partial<DeviceProfile>): void => {
     void window.api.setDeviceProfile(key, patch).then(setDevices).catch(() => undefined)
+  }, [])
+
+  // A new scan starts from a clean slate: stale hosts/summary from the previous
+  // target must never be mixed with the live results.
+  const resetScan = useCallback((): void => {
+    hostsRef.current = []
+    setHosts([])
+    setProgress(null)
+    setSummary(null)
+  }, [])
+
+  // Applies a full scanner snapshot returned by start/pause/resume/cancel. The
+  // final snapshot also carries the known-but-offline devices folded in by the
+  // main process. While running, the live event stream owns the host list.
+  const applyScanState = useCallback((state: ScanState): void => {
+    setStatus(state.status)
+    if (state.status === 'running' || state.status === 'paused') return
+    setProgress(null)
+    setSummary(state.summary)
+    hostsRef.current = state.hosts
+    setHosts(state.hosts)
   }, [])
 
   const setBinding = useCallback((key: string, switchIp: string | null): void => {
@@ -173,7 +195,7 @@ export default function App(): React.JSX.Element {
       return
     }
     // Reset every in-memory view so it matches the now-empty stores.
-    setSettings({ autoUpdate: false, skipUpdateVersion: null })
+    setSettings({ ...DEFAULT_APP_SETTINGS })
     setDevices({})
     setTopology({ switchTables: {}, bindings: {} })
     setKnownDevices([])
@@ -199,7 +221,7 @@ export default function App(): React.JSX.Element {
   const effectiveHosts = useMemo(() => {
     if (Object.keys(devices).length === 0) return hosts
     return hosts.map((h) => {
-      const key = deviceKey(h.mac, h.ip).toLowerCase()
+      const key = deviceKey(h.mac, h.ip)
       const override = devices[key]?.deviceType
       return override && override !== h.deviceType ? { ...h, deviceType: override } : h
     })
@@ -264,6 +286,14 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     const off = window.api.onScanEvent((ev: ScanEvent) => {
       switch (ev.type) {
+        case 'started': {
+          hostsRef.current = []
+          setHosts([])
+          setProgress(null)
+          setSummary(null)
+          setStatus('running')
+          break
+        }
         case 'progress': {
           setProgress(ev.progress)
           break
@@ -275,7 +305,7 @@ export default function App(): React.JSX.Element {
         }
         case 'done': {
           setSummary(ev.summary)
-          setStatus('finished')
+          setStatus(ev.cancelled ? 'cancelled' : 'finished')
           setProgress((p) => (p ? { ...p, done: ev.summary.total, online: ev.summary.online } : p))
           break
         }
@@ -339,6 +369,8 @@ export default function App(): React.JSX.Element {
             initialTarget={initialTarget}
             onTargetConsumed={() => setInitialTarget(null)}
             onStatusChange={setStatus}
+            onScanStarted={resetScan}
+            onScanState={applyScanState}
           />
         )
       case 'history':
@@ -367,9 +399,8 @@ export default function App(): React.JSX.Element {
         return (
           <SettingsScreen
             version={version}
-            autoUpdate={settings.autoUpdate}
-            onAutoUpdateChange={(v) => saveSettings({ autoUpdate: v })}
-            skipVersion={settings.skipUpdateVersion}
+            settings={settings}
+            onSettingsChange={saveSettings}
             onClearSkip={() => saveSettings({ skipUpdateVersion: null })}
             updateState={updater.state}
             onCheckNow={() => void updater.checkNow()}

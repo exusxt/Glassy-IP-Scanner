@@ -133,9 +133,10 @@ export interface ScanSummary {
 
 /** Streamed events pushed from main to the renderer during a scan. */
 export type ScanEvent =
+  | { type: 'started'; target: string }
   | { type: 'progress'; progress: ScanProgress }
   | { type: 'host'; host: HostResult }
-  | { type: 'done'; summary: ScanSummary }
+  | { type: 'done'; summary: ScanSummary; cancelled?: boolean }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string }
   | { type: 'portProgress'; progress: PortScanProgress }
   | { type: 'portDone'; scanned: number; open: number }
@@ -157,6 +158,16 @@ export interface AppSettings {
   autoUpdate: boolean
   /** Version the user chose to skip; its prompt will not show again. */
   skipUpdateVersion: string | null
+  /** Run a discovery scan on a fixed interval in the background. */
+  monitorEnabled: boolean
+  /** Target scanned by the background monitor (CIDR, host or range). */
+  monitorTarget: string
+  /** Minutes between background scans; 0 disables scheduling. */
+  monitorIntervalMinutes: number
+  /** Show an OS notification when a scan finds changes while the app is in the background. */
+  notificationsEnabled: boolean
+  /** Optional HTTP(S) webhook (generic, Slack or Discord) alerted on network changes. */
+  webhookUrl: string | null
 }
 
 /** User-editable profile for a known device (keyed by MAC in devices.json). */
@@ -375,7 +386,7 @@ export interface DataBackupResult {
 // ---------------------------------------------------------------------------
 
 /** The on-disk formats supported for exporting scan results. */
-export type ExportFormat = 'csv' | 'json'
+export type ExportFormat = 'csv' | 'json' | 'xml' | 'html' | 'md'
 
 /** Result of exporting the current scan results to a file. */
 export interface ExportResult {

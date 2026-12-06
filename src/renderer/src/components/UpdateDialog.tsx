@@ -52,6 +52,13 @@ export function UpdateDialog({
     return () => clearTimeout(t)
   }, [toast])
 
+  // "Later" and the close affordances must actually close the modal; only a
+  // new update phase/version may bring it back.
+  const dismiss = (): void => {
+    setDismissed(true)
+    onLater()
+  }
+
   const open = !dismissed && (state.phase === 'available' || state.phase === 'downloading' || state.phase === 'downloaded')
 
   return (
@@ -62,7 +69,7 @@ export function UpdateDialog({
             type="button"
             aria-label="Dismiss"
             className="absolute inset-0 cursor-default bg-black/45 backdrop-blur-sm"
-            onClick={onLater}
+            onClick={dismiss}
           />
           <div className="relative w-full max-w-sm rounded-2xl border border-glassy-border bg-glassy-panel/90 p-5 shadow-2xl shadow-black/60 backdrop-blur-xl">
             {state.phase === 'available' ? (
@@ -84,7 +91,7 @@ export function UpdateDialog({
                     <Download className="h-4 w-4" /> Download update
                   </Button>
                   <div className="flex gap-2">
-                    <Button variant="default" className="flex-1" onClick={onLater}>
+                    <Button variant="default" className="flex-1" onClick={dismiss}>
                       Later
                     </Button>
                     <Button
@@ -110,7 +117,7 @@ export function UpdateDialog({
                     <ProgressBar value={state.progress} max={100} />
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" onClick={onLater} aria-label="Hide">
+                <Button variant="ghost" size="sm" onClick={dismiss} aria-label="Hide">
                   <X className="h-4 w-4" />
                 </Button>
               </div>

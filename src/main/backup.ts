@@ -28,6 +28,7 @@ import type {
   MapRestoreResult,
   SwitchTable
 } from '../shared/types'
+import { DEFAULT_APP_SETTINGS } from '../shared/defaults'
 import { getDevices, replaceDevices } from './devices'
 import { clearHistory, getHistory, replaceHistory } from './history'
 import { getKnownDevices, getLedgerData, getMonitorEvents, replaceLedger, resetLedger } from './monitor'
@@ -80,11 +81,21 @@ function parseSwitchTables(value: unknown): Record<string, SwitchTable> {
 }
 
 function parseSettings(value: unknown): AppSettings {
-  if (typeof value !== 'object' || value === null) return { autoUpdate: false, skipUpdateVersion: null }
+  if (typeof value !== 'object' || value === null) return { ...DEFAULT_APP_SETTINGS }
   const s = value as Record<string, unknown>
+  const interval = Number(s.monitorIntervalMinutes)
+  const webhook = typeof s.webhookUrl === 'string' ? s.webhookUrl.trim() : ''
   return {
+    ...DEFAULT_APP_SETTINGS,
     autoUpdate: s.autoUpdate === true,
-    skipUpdateVersion: typeof s.skipUpdateVersion === 'string' ? s.skipUpdateVersion : null
+    skipUpdateVersion: typeof s.skipUpdateVersion === 'string' ? s.skipUpdateVersion : null,
+    monitorEnabled: s.monitorEnabled === true,
+    monitorTarget: typeof s.monitorTarget === 'string' ? s.monitorTarget.trim() : '',
+    monitorIntervalMinutes: Number.isFinite(interval)
+      ? Math.min(1440, Math.max(0, Math.round(interval)))
+      : DEFAULT_APP_SETTINGS.monitorIntervalMinutes,
+    notificationsEnabled: s.notificationsEnabled === true,
+    webhookUrl: webhook ? webhook : null
   }
 }
 

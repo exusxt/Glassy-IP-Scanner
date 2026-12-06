@@ -6,6 +6,7 @@ import { app } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DeviceProfile, DeviceProfiles } from '../shared/types'
+import { canonicalStoredKey } from '../shared/device-key'
 
 const DEFAULTS: DeviceProfile = {
   customName: null,
@@ -27,9 +28,15 @@ export function getDevices(): DeviceProfiles {
     const parsed = JSON.parse(readFileSync(devicesPath(), 'utf8')) as Partial<DeviceProfiles>
     cache = {}
     for (const [key, value] of Object.entries(parsed)) {
-      if (value && typeof value === 'object') {
-        cache[key] = { ...DEFAULTS, ...(value as Partial<DeviceProfile>) }
-      }
+      if (!value || typeof value !== 'object') continue
+      const canonical = canonicalStoredKey(key)
+      if (!canonical) continue
+      // Migrate legacy raw/lowercase MAC keys so a profile saved by an older
+      // version keeps matching the device after the key format was unified.
+      const existing = cache[canonical]
+      cache[canonical] = existing
+        ? { ...DEFAULTS, ...(value as Partial<DeviceProfile>), ...existing }
+        : { ...DEFAULTS, ...(value as Partial<DeviceProfile>) }
     }
   } catch {
     cache = {}
@@ -52,7 +59,8 @@ function persist(): void {
 
 export function setDeviceProfile(key: string, patch: Partial<DeviceProfile>): DeviceProfiles {
   const next = getDevices()
-  next[key] = { ...(next[key] ?? { ...DEFAULTS }), ...patch }
+  const canonical = canonicalStoredKey(key) || key
+  next[canonical] = { ...(next[canonical] ?? { ...DEFAULTS }), ...patch }
   cache = next
   persist()
   return next
@@ -66,8 +74,9 @@ export function setDeviceProfile(key: string, patch: Partial<DeviceProfile>): De
 export function replaceDevices(profiles: DeviceProfiles): DeviceProfiles {
   cache = {}
   for (const [key, value] of Object.entries(profiles)) {
-    if (key && value && typeof value === 'object') {
-      cache[key] = { ...DEFAULTS, ...(value as Partial<DeviceProfile>) }
+    const canonical = canonicalStoredKey(key)
+    if (canonical && value && typeof value === 'object') {
+      cache[canonical] = { ...DEFAULTS, ...(value as Partial<DeviceProfile>) }
     }
   }
   persist()

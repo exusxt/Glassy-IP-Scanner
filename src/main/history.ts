@@ -8,6 +8,7 @@ import { app } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { HistoryDevice, HistoryDiff, HistoryEntry, HostResult, ScanSummary } from '../shared/types'
+import { canonicalStoredKey, canonicalDeviceKey } from '../shared/device-key'
 
 const MAX_ENTRIES = 50
 
@@ -21,7 +22,18 @@ function load(): HistoryEntry[] {
   if (cache) return cache
   try {
     const parsed = JSON.parse(readFileSync(historyPath(), 'utf8')) as HistoryEntry[]
-    cache = Array.isArray(parsed) ? parsed : []
+    // Older versions stored raw/lowercase MAC keys; canonicalize on read so a
+    // scan comparison still recognizes the same device.
+    cache = Array.isArray(parsed)
+      ? parsed.map((entry) => ({
+          ...entry,
+          devices: Array.isArray(entry.devices)
+            ? entry.devices
+                .filter((d): d is HistoryDevice => Boolean(d) && typeof d === 'object')
+                .map((d) => ({ ...d, key: canonicalStoredKey(d.key || d.mac || d.ip) }))
+            : []
+        }))
+      : []
   } catch {
     cache = []
   }
@@ -40,9 +52,9 @@ function persist(): void {
   }
 }
 
-/** Stable per-device identity: MAC when known, otherwise the IP. */
+/** Stable per-device identity: canonical MAC when known, otherwise the IP. */
 function deviceKey(host: HostResult | HistoryDevice): string {
-  return (host.mac ?? host.ip).toLowerCase()
+  return canonicalDeviceKey(host.mac, host.ip)
 }
 
 /** Records a completed scan; returns the stored entry, or null for no-op scans. */

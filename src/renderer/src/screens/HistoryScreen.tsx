@@ -9,9 +9,11 @@ import type { DeviceProfiles, HistoryDiff, HistoryDevice, HistoryEntry } from '.
 import { Badge, Button, Panel, Select, Spinner } from '../components/ui'
 import { DeviceTypeIcon } from '../components/DeviceTypeIcon'
 import { cn, formatDateTime } from '../lib'
+import { canonicalStoredKey } from '../../../shared/device-key'
 
 function deviceName(device: HistoryDevice, profiles: DeviceProfiles): string {
-  const profile = profiles[device.key]
+  // Entries from older versions may still carry a raw/lowercase MAC key.
+  const profile = profiles[canonicalStoredKey(device.key)]
   return profile?.customName?.trim() || device.hostname || device.vendor || device.ip
 }
 
@@ -82,6 +84,7 @@ export function HistoryScreen({ devices }: { devices: DeviceProfiles }): React.J
   }
 
   const clear = async (): Promise<void> => {
+    if (!window.confirm('Delete all scan history? This cannot be undone.')) return
     await window.api.clearHistory()
     setEntryA('')
     setEntryB('')

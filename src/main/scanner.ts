@@ -29,6 +29,7 @@ import type {
   ScanStatus,
   ScanSummary
 } from '../shared/types'
+import { MAX_TARGET_HOSTS } from '../shared/limits'
 import { detectDeviceType } from './device-type'
 import { buildGetNextRequest } from './snmp'
 import { lookupVendor, normalizeMac } from './vendors'
@@ -80,6 +81,7 @@ function expandCidr(cidr: string): string[] {
   const size = 2 ** (32 - prefix)
   const first = prefix >= 31 ? 0 : 1
   const last = prefix >= 31 ? size - 1 : size - 2
+  assertTargetSize(last - first + 1)
   const hosts: string[] = []
   for (let i = first; i <= last; i++) hosts.push(intToIp((netInt + i) >>> 0))
   return hosts
@@ -100,9 +102,19 @@ function expandRange(range: string): string[] {
   const startInt = ipToInt(a)
   const endInt = ipToInt(end)
   if (startInt > endInt) return []
+  assertTargetSize(endInt - startInt + 1)
   const hosts: string[] = []
   for (let i = startInt; i <= endInt; i++) hosts.push(intToIp(i))
   return hosts
+}
+
+/** Rejects absurd targets before any address strings are allocated. */
+function assertTargetSize(count: number): void {
+  if (count > MAX_TARGET_HOSTS) {
+    throw new Error(
+      `Target expands to ${count.toLocaleString()} addresses; the maximum is ${MAX_TARGET_HOSTS.toLocaleString()}.`
+    )
+  }
 }
 
 function maskBits(bits: number): number {
@@ -867,6 +879,8 @@ export class ScanManager extends EventEmitter {
   private resumeGate: (() => void) | null = null
   private abort = new AbortController()
   private knownHostsProvider: (() => HostResult[] | Promise<HostResult[]>) | null = null
+  /** Incremented by reset() so an in-flight run cannot resurrect cleared state. */
+  private runId = 0
 
   constructor() {
     super()
@@ -883,13 +897,21 @@ export class ScanManager extends EventEmitter {
    * Settings screen's "clear all data and settings" action).
    */
   reset(): void {
+    // Stop an in-flight scan instead of letting it keep writing results (and
+    // re-recording history) after "clear all data" already wiped the stores.
+    this.runId++
+    this.abort.abort()
+    this.cancelled = true
+    this.paused = false
+    const resume = this.resumeGate
+    this.resumeGate = null
+    this.pauseGate = null
+    resume?.()
     this.status = 'idle'
     this.hosts = []
     this.summary = null
     this.options = null
     this.doneCount = 0
-    this.cancelled = false
-    this.paused = false
   }
 
   /**
@@ -913,6 +935,7 @@ export class ScanManager extends EventEmitter {
   pause(): void {
     if (this.paused || this.status !== 'running') return
     this.paused = true
+    this.status = 'paused'
     this.pauseGate = new Promise((r) => {
       this.resumeGate = r
     })
@@ -922,6 +945,7 @@ export class ScanManager extends EventEmitter {
   resume(): void {
     if (!this.paused) return
     this.paused = false
+    this.status = 'running'
     const r = this.resumeGate
     this.resumeGate = null
     this.pauseGate = null
@@ -947,7 +971,11 @@ export class ScanManager extends EventEmitter {
   }
 
   async start(options: ScanOptions): Promise<void> {
-    if (this.status === 'running') return
+    if (this.status === 'running' || this.status === 'paused') return
+    // Expand before mutating state: an oversized target is rejected without
+    // destroying the results of the previous scan.
+    const ips = expandTarget(options.target)
+    const runId = ++this.runId
     this.options = options
     this.hosts = []
     this.summary = null
@@ -956,8 +984,10 @@ export class ScanManager extends EventEmitter {
     this.paused = false
     this.abort = new AbortController()
     this.status = 'running'
+    // Announce the new run so a background/scheduled scan updates the UI even
+    // though no renderer initiated it.
+    this.emitEvent({ type: 'started', target: options.target })
 
-    const ips = expandTarget(options.target)
     if (ips.length === 0) {
       this.status = 'finished'
       const now = new Date().toISOString()
@@ -996,9 +1026,9 @@ export class ScanManager extends EventEmitter {
     let onlineCount = 0
     await runWorkers(ips, options.concurrency, async (ip) => {
       await this.checkGate()
-      if (this.cancelled) return
+      if (this.cancelled || runId !== this.runId) return
       const host = await this.probeHost(ip, signal)
-      if (this.cancelled) return
+      if (this.cancelled || runId !== this.runId) return
       this.doneCount++
       if (host.status === 'online') {
         this.hosts.push(host)
@@ -1009,6 +1039,8 @@ export class ScanManager extends EventEmitter {
       progress.online = onlineCount
       this.emitEvent({ type: 'progress', progress: { ...progress } })
     })
+    // The results were cleared by reset() while this run was in flight.
+    if (runId !== this.runId) return
 
     // Fold previously-detected devices that sit inside the scanned range but
     // were not reachable back into the results, so known-but-offline devices
@@ -1016,6 +1048,7 @@ export class ScanManager extends EventEmitter {
     // status comes from this scan's probes, their metadata from the database.
     if (!this.cancelled && this.knownHostsProvider) {
       const known = await this.knownHostsProvider()
+      if (runId !== this.runId) return
       const onlineIps = new Set(this.hosts.map((h) => h.ip))
       const scanned = new Set(ips)
       for (const host of known) {
@@ -1030,7 +1063,19 @@ export class ScanManager extends EventEmitter {
     const finishedAt = new Date().toISOString()
     if (this.cancelled) {
       this.status = 'cancelled'
+      // Keep a summary so the cancelled panel does not show the previous scan.
+      this.summary = {
+        target: options.target,
+        startedAt,
+        finishedAt,
+        durationMs: Date.now() - startedMs,
+        total: ips.length,
+        online: onlineCount
+      }
       this.log('info', `Scan cancelled after ${this.doneCount}/${ips.length} hosts`)
+      // Notify listeners (including a renderer that was reloaded mid-scan).
+      // The cancelled flag keeps it out of history and the monitoring ledger.
+      this.emitEvent({ type: 'done', summary: this.summary, cancelled: true })
     } else {
       this.status = 'finished'
       this.summary = {
@@ -1250,7 +1295,7 @@ export class ScanManager extends EventEmitter {
       const open = this.hosts.reduce((n, h) => n + h.udpOpenPorts.length, 0)
       const closed = this.hosts.reduce((n, h) => n + h.udpClosedPorts.length, 0)
       const filtered = this.hosts.reduce((n, h) => n + h.udpFilteredPorts.length, 0)
-      this.emitEvent({ type: 'portDone', scanned, open: open + closed })
+      this.emitEvent({ type: 'portDone', scanned, open })
       this.log('info', `UDP port scan complete: ${open} open, ${closed} closed, ${filtered} filtered port(s)`)
     } else {
       const open = this.hosts.reduce((n, h) => n + h.openPorts.length, 0)

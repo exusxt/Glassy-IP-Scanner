@@ -9,7 +9,7 @@ import { Activity, Bell, Clock, Map as MapIcon, MonitorDot, Network, ScanLine, S
 import type { DeviceTypeId, HostResult, KnownDevice, MonitorEvent, NetworkInterface, ScanProgress, ScanStatus, ScanSummary } from '../../../shared/types'
 import { Badge, Button, Panel, ProgressBar } from '../components/ui'
 import { DeviceTypeIcon } from '../components/DeviceTypeIcon'
-import { cn, DEVICE_TYPE_COLORS, DEVICE_TYPE_META, timeAgo } from '../lib'
+import { cn, DEVICE_TYPE_COLORS, DEVICE_TYPE_META, hostKey, timeAgo } from '../lib'
 
 function StatCard({ icon: Icon, label, value, tone }: { icon: React.ComponentType<{ className?: string }>; label: string; value: string; tone?: 'good' | 'accent' }): React.JSX.Element {
   return (
@@ -32,11 +32,6 @@ function StatCard({ icon: Icon, label, value, tone }: { icon: React.ComponentTyp
       </div>
     </Panel>
   )
-}
-
-/** Stable per-device identity, matching the main-process ledger key. */
-function deviceKey(host: HostResult): string {
-  return (host.mac ?? host.ip).toLowerCase()
 }
 
 const ALERT_META: Record<MonitorEvent['type'], { label: string; tone: 'accent' | 'good' | 'bad' }> = {
@@ -206,7 +201,7 @@ export function OverviewScreen({
           <Panel className="p-0">
             <ul className="divide-y divide-glassy-border">
               {lastHosts.map((host) => {
-                const known = knownByKey.get(deviceKey(host))
+                const known = knownByKey.get(hostKey(host))
                 const isNew = !known || now - new Date(known.firstSeen).getTime() < 3600_000
                 return (
                   <li key={host.ip} className="flex items-center justify-between gap-4 px-4 py-2.5">
@@ -214,7 +209,7 @@ export function OverviewScreen({
                       <div className="flex items-center gap-2">
                         <DeviceTypeIcon type={host.deviceType} className="text-glassy-accent/70" />
                         <span className="truncate text-sm font-semibold text-glassy-text">{host.hostname ?? host.vendor ?? host.ip}</span>
-                        <Badge tone="good">online</Badge>
+                        <Badge tone={host.status === 'online' ? 'good' : 'default'}>{host.status}</Badge>
                         {isNew ? <Badge tone="accent">new</Badge> : null}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-glassy-muted">

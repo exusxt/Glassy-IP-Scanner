@@ -15,11 +15,13 @@ import { createWriteStream, existsSync, renameSync, rmSync, writeFileSync } from
 import { spawn } from 'node:child_process'
 import * as https from 'node:https'
 import { join } from 'node:path'
-import type { AppSettings, UpdateState } from '../shared/types'
+import type { UpdateState } from '../shared/types'
 import { appVersion } from './app-version'
 import { getSettings, setSettings } from './settings'
 
 let mainWindow: BrowserWindow | null = null
+/** IPC handlers/listeners are process-wide; register them once per app run. */
+let initialized = false
 let state: UpdateState = {
   phase: 'idle',
   version: null,
@@ -254,6 +256,8 @@ export function syncUpdaterSettings(): void {
 
 export function initUpdater(win: BrowserWindow): void {
   mainWindow = win
+  if (initialized) return
+  initialized = true
 
   ipcMain.handle('update:check', () => checkForUpdates())
   ipcMain.handle('update:download', () => downloadUpdate())
@@ -272,13 +276,6 @@ export function initUpdater(win: BrowserWindow): void {
     setSettings({ skipUpdateVersion: null })
   })
   ipcMain.handle('update:state', () => state)
-  ipcMain.handle('settings:get', (): AppSettings => getSettings())
-  ipcMain.handle('settings:set', (_e, patch: Partial<AppSettings>): AppSettings => {
-    const next = setSettings(patch)
-    state = { ...state, autoUpdate: next.autoUpdate }
-    pushState()
-    return next
-  })
 
   if (!app.isPackaged) return
 

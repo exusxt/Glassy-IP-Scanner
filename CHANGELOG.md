@@ -5,6 +5,33 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.0.0] - 2026-12-06
+
+### Added
+
+- **Background monitoring**: Settings now has an optional schedule that runs a quiet discovery scan on a fixed interval (5 minutes to once a day) against a target you choose. Scheduled scans use the same engine as manual scans, update the live UI, and are serialized so they never overlap a manual scan, pause or cancellation. The schedule is stored with the rest of the app settings and is restored from backups.
+- **Desktop notifications**: opt-in system notifications for new, returning and missing devices, shown only while the window is in the background so a foreground scan does not duplicate the in-app feed. Clicking a notification brings the window forward.
+- **Webhook alerts**: optional HTTP(S) endpoint that receives a JSON payload whenever a scan finds changes. Discord and Slack webhook URLs are detected and receive their native message format; a generic URL receives the full scan summary and alert array. Failures appear as warnings in the scan log instead of breaking the scan.
+- **Port scans in history**: standalone TCP/UDP port scans now append a snapshot to scan history when the open-port set changes, so the History screen can compare service changes over time.
+- **XML, HTML and Markdown exports**: the results table now exports all five formats. The HTML report is standalone and print-ready (dark on screen, light when printed), and the shared serializer guarantees the desktop app and browser demo emit identical files.
+- **Working demo backup/restore**: the browser demo now opens a real file picker for map and full-data restores, validates the backup, applies profiles/topology/settings/ledger/history, and reports the restored counts. Map and full backups from the desktop app can be loaded in the demo.
+- **Automated tests**: a Vitest suite covers canonical device identity, target expansion and the size guard, and every report format (including escaping). CI and the release workflow now run `npm test` before building.
+
+### Fixed
+
+- **Scan controls and live progress**: the desktop UI now switches to the running state as soon as a scan starts, so the Scanning badge, progress bar, Pause/Resume and Cancel actions are actually reachable. The engine now reports `paused` (previously it kept reporting `running`), a cancelled scan keeps a summary of the work it did instead of showing the previous scan's numbers, and cancelling no longer records history or marks devices offline.
+- **Stale results**: starting a new scan clears the previous hosts, summary and progress, so results from a different target no longer linger or accumulate.
+- **Device profiles everywhere**: names, notes, tags, favourites, manual device types and topology bindings now use one canonical key (uppercase separator-free MAC, else IP) in the scanner, map, overview, history and monitoring ledger. Old raw/lowercase keys are migrated on load.
+- **Updater dialog**: "Later", the close button and the backdrop now dismiss the update prompt instead of leaving a modal that cannot be closed.
+- **Target validation and safety**: absurd targets (> 65,536 addresses, e.g. `/1` or `/0`) are rejected before allocation instead of freezing the main process; the target regex is fully anchored (rejects `/33` and trailing junk) and now accepts the engine's short-range syntax (`192.168.1.10-40`).
+- **Monitoring ledger**: first/last-seen and IP/hostname updates are persisted on every scan, not only when a new/online/offline alert happens.
+- **Clear all data** now aborts an in-flight scan so it cannot repopulate the stores afterwards; the app also holds a single-instance lock, and the updater no longer registers duplicate IPC handlers when a window is recreated.
+- UDP port-scan completion reports the correct open-port count; offline devices in the Overview show their real status; map export sizes are labelled as pixels rather than MB; clearing scan history asks for confirmation.
+
+### Changed
+
+- The README feature matrix now reflects the shipped monitoring, notification, webhook, scheduling, port-history and five-format export features; remaining gaps (IPv6, OS/service fingerprinting, email alerts, PDF, selected-device/history exports, advanced filtering, API/CLI) are still marked clearly.
+
 ## [v0.6.0] - 2026-08-14
 
 ### Added
