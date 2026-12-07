@@ -5,11 +5,11 @@ All notable changes to Glassy IP Scanner.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v3.0.1] - 2026-12-07
 
 ### Fixed
 
-- **Typed targets and webhook URLs survive the check**: the settings fields are checked as you type, and an address that is still being typed no longer reads as the whole IPv4 space. `192.168.1.0/` (an empty CIDR prefix) was parsed as `/0` — the UI called it "Too large (max 65,536 addresses)" and blocked the schedule, and the scanner engine would have tried to expand the entire IPv4 space. An empty prefix is now rejected as invalid in both the UI and the engine.
+- **Monitoring target validation while typing**: the Target field in Settings is checked as you type, and a partially typed address no longer reads as the whole IPv4 space. `192.168.1.0/` (an empty CIDR prefix) was parsed as `/0`, so the field reported "Too large (max 65,536 addresses)" and the schedule badge dropped to Off mid-word; the scanner engine had the same flaw. An empty prefix is now rejected as invalid in both the UI and the engine.
 - **Regression tests for the form controls**: a render test locks down that every settings field wraps its own control in a single label (so typing goes to the field you click), and a parity test asserts the UI's target check agrees with the scanner for valid, invalid and oversized targets.
 
 ## [v3.0.0] - 2026-12-06
