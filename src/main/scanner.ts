@@ -75,6 +75,9 @@ export function expandTarget(target: string): string[] {
 
 function expandCidr(cidr: string): string[] {
   const [net, prefixStr] = cidr.split('/')
+  // An empty prefix is invalid, not /0: Number('') would otherwise expand the
+  // whole IPv4 space and trip the size guard with a misleading message.
+  if (!prefixStr) return []
   const prefix = Number(prefixStr)
   if (!isValidIpv4(net) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return []
   const netInt = ipToInt(net) & maskBits(prefix)

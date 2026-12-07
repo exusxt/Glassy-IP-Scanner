@@ -37,6 +37,9 @@ export function countTargetHosts(target: string): number | null {
 
   if (t.includes('/')) {
     const [net, prefixText] = t.split('/')
+    // An empty prefix ("192.168.1.0/") is still being typed: Number('') is 0,
+    // which would silently read as the whole IPv4 space (/0).
+    if (!prefixText) return null
     const prefix = Number(prefixText)
     if (!ip.test(net) || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null
     const size = 2 ** (32 - prefix)

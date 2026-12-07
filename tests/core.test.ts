@@ -57,6 +57,11 @@ describe('scan target expansion', () => {
     expect(expandTarget('192.168.1.7/32')).toEqual(['192.168.1.7'])
   })
 
+  it('rejects an incomplete CIDR prefix instead of reading it as /0', () => {
+    expect(expandTarget('192.168.1.0/')).toEqual([])
+    expect(expandTarget('192.168.1.0/ ')).toEqual([])
+  })
+
   it('rejects reversed ranges and oversized targets before allocating', () => {
     expect(expandTarget('192.168.1.20-10')).toEqual([])
     expect(() => expandTarget('10.0.0.0/15')).toThrow(/maximum/i)
